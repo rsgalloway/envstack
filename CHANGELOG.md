@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [1.0.6] - 2026-12-01
+
+### Added
+
+- inject reserved runtime metadata into loaded environments and subprocesses: `ENVSTACK_PLATFORM`, `ENVSTACK_ON_POSIX`, `ENVSTACK_OS_NAME`, and `ENVSTACK_PYVERSION` (#118).
+
+### Changed
+
+- use `${ENVSTACK_PYVERSION}` in Python package examples so command substitution is no longer required.
+
+---
+
 ## [1.0.5] - 2026-10-17
 
 ### Removed

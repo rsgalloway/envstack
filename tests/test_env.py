@@ -41,6 +41,7 @@ import unittest
 from helpers import create_test_root, update_env_file
 
 import envstack
+from envstack import config
 from envstack.encrypt import AESGCMEncryptor, FernetEncryptor
 from envstack.env import Env, EnvVar, Source
 from envstack.util import dict_diff
@@ -147,7 +148,7 @@ class TestEnv(unittest.TestCase):
         env = load_environ("thing")
         baked = env.bake()
         for k, v in env.items():
-            if k == "STACK" or k == "PS1":  # skip
+            if k in {"STACK", "PS1"} | config.RUNTIME_ENV_VARS:  # runtime is not baked
                 continue
             self.assertEqual(baked[k], v)
 
@@ -160,7 +161,7 @@ class TestEnv(unittest.TestCase):
         env1.write(self.filename, depth=0)
         env2 = load_environ(self.filename)
         for k, v in env1.items():
-            if k == "STACK" or k == "PS1":  # skip
+            if k in {"STACK", "PS1"} | config.RUNTIME_ENV_VARS:  # runtime is not baked
                 continue
             self.assertEqual(env2[k], v)
 
@@ -629,7 +630,7 @@ class TestBakeEnviron(unittest.TestCase):
 
         # compare the values
         for key, value in env.items():
-            if key == "STACK" or key == "PS1":  # skip
+            if key in {"STACK", "PS1"} | config.RUNTIME_ENV_VARS:  # runtime is not baked
                 continue
             self.assertEqual(baked[key], value)
 
@@ -657,7 +658,7 @@ class TestBakeEnviron(unittest.TestCase):
 
         # compare the values
         for key, value in env.items():
-            if key == "STACK" or key == "PS1":  # skip
+            if key in {"STACK", "PS1"} | config.RUNTIME_ENV_VARS:  # runtime is not baked
                 continue
             self.assertEqual(baked2_reloaded[key], value)
 
@@ -719,7 +720,7 @@ class TestEncryptEnviron(unittest.TestCase):
         self.assertTrue("include" not in encrypted)
 
         for key, value in env.items():
-            if key == "STACK":  # skip the stack name
+            if key == "STACK" or key in config.RUNTIME_ENV_VARS:  # runtime is not encrypted
                 continue
             encrypted_value = encrypted[key]
             resolved_encrypted_value = encrypted_value.resolve(env=env)
@@ -740,7 +741,7 @@ class TestEncryptEnviron(unittest.TestCase):
         self.assertTrue(len(encrypted) > 0)
 
         for key, value in default.items():
-            if key == "STACK":  # skip the stack name
+            if key == "STACK" or key in config.RUNTIME_ENV_VARS:  # runtime is not encrypted
                 continue
             encrypted_value = encrypted[key]
             resolved_value = encrypted_value.resolve()
@@ -768,7 +769,7 @@ class TestEncryptEnviron(unittest.TestCase):
         self.assertTrue("include" not in encrypted)
 
         for key, value in default.items():
-            if key == "STACK":  # skip the stack name
+            if key == "STACK" or key in config.RUNTIME_ENV_VARS:  # runtime is not encrypted
                 continue
             encrypted_value = encrypted[key]
             self.assertTrue(
@@ -801,7 +802,7 @@ class TestEncryptEnviron(unittest.TestCase):
                 self.assertTrue(key_name not in _env)
 
         for key, value in env.items():
-            if key == "STACK":  # skip the stack name
+            if key == "STACK" or key in config.RUNTIME_ENV_VARS:  # runtime is not encrypted
                 continue
             encrypted_value = encrypted[key]  # encrypted value
             resolved_value = resolved[key]  # resolved value

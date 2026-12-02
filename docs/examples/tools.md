@@ -51,17 +51,16 @@ and package-relative paths. Use separate deployment roots or runtime directories
 when complete package trees for different interpreters would conflict.
 NumPy has a complete package tree for each runtime. Its stack adds a
 `python${PYVERSION}` directory before `lib/python` to keep these trees
-separate. It evaluates the runtime version when the stack is resolved:
+separate. It uses the Python interpreter running envstack:
 
 ```yaml
-PYVERSION: $(python -c "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')")
+PYVERSION: ${ENVSTACK_PYVERSION}
 ```
 
-Deploy a matrix of runtime builds, then put the intended `python` on `PATH`
-(for example, activate its virtual environment) before resolving the stack.
+Deploy a matrix of runtime builds, then run envstack with the intended Python
+interpreter (for example, install envstack in its activated virtual environment).
 A Python 3.11 launch selects `python3.11/lib/python`; Python 3.12 selects
 `python3.12/lib/python` under the same package-version/platform root.
-Set `ALLOW_COMMANDS=1` before starting envstack to enable command substitution.
 This selects from already deployed builds; it does not install a missing build.
 
 OpenEXR includes the NumPy stack so its dependency is available even when
@@ -98,7 +97,7 @@ custom search variables.
 From the repository root, run this one-line check:
 
 ```bash
-ALLOW_COMMANDS=1 ENVPATH=./examples/tools/ envstack tools -r PYTHONPATH
+ENVPATH=./examples/tools/ envstack tools -r PYTHONPATH
 ```
 
 For example, on Linux with Python 3.12 and `PYTHONPATH=/existing/python`:
@@ -117,10 +116,10 @@ predictable comparison:
 
 ```bash
 cd examples/tools
-ROOT=/shared ALLOW_COMMANDS=1 PYTHONPATH=ORIG envstack tools -r PYTHONPATH
+ROOT=/shared PYTHONPATH=ORIG envstack tools -r PYTHONPATH
 ```
 
-On Linux with Python 3.11 on `PATH`:
+On Linux with envstack running under Python 3.11:
 
 ```text
 PYTHONPATH=/shared/prod/lib/python:ORIG:/shared/prod/tools/numpy/2.2.6/linux/python3.11/lib/python:/shared/prod/tools/pillow/12.3.0/linux/lib/python:/shared/prod/tools/openexr/3.4.13/linux/lib/python:/shared/prod/apps/tools/lib/python
@@ -129,7 +128,7 @@ PYTHONPATH=/shared/prod/lib/python:ORIG:/shared/prod/tools/numpy/2.2.6/linux/pyt
 Load the tools directly to omit the app's Python directory:
 
 ```bash
-ROOT=/shared ALLOW_COMMANDS=1 PYTHONPATH=ORIG envstack numpy pillow openexr -r PYTHONPATH
+ROOT=/shared PYTHONPATH=ORIG envstack numpy pillow openexr -r PYTHONPATH
 ```
 
 Set `PYTHONPATH=` to omit `ORIG`. Set `ROOT` to your deployment share, or set
@@ -147,7 +146,6 @@ These Bash commands select builds for the active `python`:
 
 ```bash
 export ROOT="$(python -c "import tempfile; print(tempfile.mkdtemp(prefix='envstack-tools-'))")"
-export ALLOW_COMMANDS=1
 tool_platform=$(python -c "import platform; print(platform.system().lower())")
 python_version=$(python -c "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')")
 
@@ -196,8 +194,7 @@ import subprocess
 import sys
 import tempfile
 
-# Enable substitution before importing envstack and use this interpreter's bin directory.
-os.environ["ALLOW_COMMANDS"] = "1"
+# Use this interpreter's bin directory for launched commands.
 os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
 
 import envstack
@@ -321,7 +318,7 @@ the env stack; it must match the `${ROOT}/prod` layout in `default.env`.
 After deployment, select the installed env files:
 
 ```bash
-ALLOW_COMMANDS=1 ENVPATH="$DEPLOY_ROOT/env" envstack tools -r PYTHONPATH
+ENVPATH="$DEPLOY_ROOT/env" envstack tools -r PYTHONPATH
 ```
 
 For a separate GUI deployment, see the [PySide6 example](pyside.md).
@@ -333,7 +330,6 @@ In PowerShell, from the repository root:
 ```powershell
 Set-Location examples/tools
 $env:ROOT = '//server/pipeline'
-$env:ALLOW_COMMANDS = '1'
 envstack tools -r PYTHONPATH PATH
 ```
 

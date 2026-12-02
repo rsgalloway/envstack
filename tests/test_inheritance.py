@@ -184,7 +184,8 @@ def test_tools_example(monkeypatch, platform, python_version):
     monkeypatch.setenv("ENVPATH", str(root))
     monkeypatch.setenv("ROOT", "/shared")
     monkeypatch.setenv("PILLOW_VERSION", "custom-build")
-    monkeypatch.setattr(config, "ALLOW_COMMANDS", True)
+    monkeypatch.setattr(config, "ALLOW_COMMANDS", False)
+    monkeypatch.setattr(config.sys, "version_info", tuple(map(int, python_version.split("."))))
     commands = []
 
     def capture_output(command):
@@ -203,7 +204,7 @@ def test_tools_example(monkeypatch, platform, python_version):
         "tools",
     ]
     resolved = resolve_environ(raw)
-    assert commands and all("sys.version_info" in command for command in commands)
+    assert not commands
     numpy = f"/shared/prod/tools/numpy/2.2.6/{platform}/python{python_version}"
     pillow = f"/shared/prod/tools/pillow/custom-build/{platform}"
     openexr = f"/shared/prod/tools/openexr/3.4.13/{platform}"

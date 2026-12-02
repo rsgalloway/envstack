@@ -106,3 +106,19 @@ DEFAULT_ENV = {
     ),
     "USER": USERNAME,
 }
+
+
+# Reserved metadata describes the process loading the stack, not a child executable.
+RUNTIME_ENV_VARS = frozenset(
+    ("ENVSTACK_PLATFORM", "ENVSTACK_ON_POSIX", "ENVSTACK_OS_NAME", "ENVSTACK_PYVERSION")
+)
+
+
+def runtime_environ():
+    """Return runtime metadata as strings suitable for subprocess environments."""
+    return {
+        "ENVSTACK_PLATFORM": platform.system().lower(),
+        "ENVSTACK_ON_POSIX": "1" if ON_POSIX else "0",
+        "ENVSTACK_OS_NAME": os.name,
+        "ENVSTACK_PYVERSION": "{}.{}".format(*sys.version_info[:2]),
+    }
