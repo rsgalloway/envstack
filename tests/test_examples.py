@@ -35,7 +35,8 @@ def test_tools_runtime_paths(monkeypatch, system, machine, arch, version):
     separator = ";" if platform == "windows" else ":"
     assert env["PYTHONPATH"].split(separator) == [
         env["DEPLOY_ROOT"] + "/lib/python",
-        "/studio/custom-tools/lib/python",        runtime + "/lib/python",
+        "/studio/custom-tools/lib/python",
+        runtime + "/lib/python",
         "/existing/python",
     ]
     assert env["PATH"].split(separator) == [
