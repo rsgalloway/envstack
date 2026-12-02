@@ -34,6 +34,6 @@ Stacked environment variable management system.
 """
 
 __prog__ = "envstack"
-__version__ = "1.0.5"
+__version__ = "1.0.6"
 
 from envstack.env import clear, init, load_environ, resolve_environ, revert, save  # noqa: F401

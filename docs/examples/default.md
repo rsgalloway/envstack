@@ -134,13 +134,12 @@ export FOO=bar
 export STACK=test
 ```
 
-## Command Substitution and Derived Values
+## Runtime Metadata and Derived Values
 
-The `test.env` example shows how a stack can derive a value from a command at
-resolution time:
+The `test.env` example shows how a stack can use automatically injected runtime metadata:
 
 ```yaml
-PYVERSION: $(python -c "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')")
+PYVERSION: ${ENVSTACK_PYVERSION}
 PYTHONPATH: ${DEPLOY_ROOT}/lib/python${PYVERSION}
 NUKESCRIPT: ${ROOT}/projects/{seq}/{shot}/comp/{show}_{seq}_{shot}.{version}.nk
 ```
@@ -153,7 +152,7 @@ To inspect it:
 
 ```bash
 $ envstack test -u
-PYVERSION=$(python -c "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')")
+PYVERSION=${ENVSTACK_PYVERSION}
 PYTHONPATH=${DEPLOY_ROOT}/lib/python${PYVERSION}
 NUKESCRIPT=${ROOT}/projects/{seq}/{shot}/comp/{show}_{seq}_{shot}.{version}.nk
 ```
