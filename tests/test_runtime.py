@@ -101,3 +101,19 @@ def test_subprocess_receives_runtime_metadata(runtime_stack):
     rc, out, err = capture_output('"{}" "{}"'.format(sys.executable, script), namespace="missing")
     assert rc == 0, err
     assert json.loads(out) == config.runtime_environ()
+
+
+@pytest.mark.parametrize(
+    "machine,expected",
+    [
+        ("AMD64", "x86_64"),
+        ("x86_64", "x86_64"),
+        ("aarch64", "arm64"),
+        ("arm64", "arm64"),
+        ("RISCV64", "riscv64"),
+        ("", ""),
+    ],
+)
+def test_architecture_normalization(runtime_stack, monkeypatch, machine, expected):
+    monkeypatch.setattr(platform, "machine", lambda: machine)
+    assert resolve_environ(load_environ("missing"))["ENVSTACK_ARCH"] == expected

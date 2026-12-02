@@ -170,113 +170,74 @@ def test_search_path_variables(stacks, monkeypatch, variable, shell, platform):
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin", "windows"])
-@pytest.mark.parametrize("python_version", ["3.10", "3.11", "3.12"])
-def test_tools_example(monkeypatch, platform, python_version):
-    import json
+def test_tools_example_shared_includes(monkeypatch, platform):
     from pathlib import Path
 
-    from envstack import config, wrapper
+    from envstack import config
 
     root = Path(__file__).resolve().parents[1] / "examples" / "tools"
-    monkeypatch.setattr(env_module, "seen_stacks", set())
-    for key in ("PILLOW_ROOT", "OPENEXR_ROOT", "OPENEXR_VERSION", "NUMPY_ROOT", "NUMPY_VERSION"):
-        monkeypatch.delenv(key, raising=False)
+    monkeypatch.chdir(root)
     monkeypatch.setenv("ENVPATH", str(root))
-    monkeypatch.setenv("ROOT", "/shared")
-    monkeypatch.setenv("PILLOW_VERSION", "custom-build")
-    monkeypatch.setattr(config, "ALLOW_COMMANDS", False)
-    monkeypatch.setattr(config.sys, "version_info", tuple(map(int, python_version.split("."))))
-    commands = []
-
-    def capture_output(command):
-        commands.append(command)
-        return 0, python_version, ""
-
-    monkeypatch.setattr(wrapper, "capture_output", capture_output)
+    monkeypatch.setenv("TOOLS_ROOT", "/shared/prod/tools")
     monkeypatch.setenv("PATH", "/system/bin")
     monkeypatch.setenv("PYTHONPATH", "/existing/python")
-    raw = load_environ("tools", platform=platform, scope=str(root))
+    monkeypatch.setattr(config, "ALLOW_COMMANDS", False)
+    monkeypatch.setattr(env_module, "seen_stacks", set())
+    raw = load_environ(["default", "tools"], platform=platform)
     assert [source.namespace() for source in raw.sources] == [
-        "default",
-        "numpy",
-        "pillow",
-        "openexr",
         "tools",
+        "default",
     ]
     resolved = resolve_environ(raw)
-    assert not commands
-    numpy = f"/shared/prod/tools/numpy/2.2.6/{platform}/python{python_version}"
-    pillow = f"/shared/prod/tools/pillow/custom-build/{platform}"
-    openexr = f"/shared/prod/tools/openexr/3.4.13/{platform}"
-    manifest = json.loads((root / "dist.json").read_text())
-    for name, path in (
-        ("numpy", numpy),
-        ("pillow", pillow.replace("custom-build", "12.3.0")),
-        ("openexr", openexr),
-    ):
-        destination = manifest["targets"][name]["destination"]
-        destination = destination.format(DEPLOY_ROOT=resolved["DEPLOY_ROOT"])
-        destination = destination.replace("%1", platform).replace("%2", "python" + python_version)
-        assert destination == path
     sep = ";" if platform == "windows" else ":"
-    assert resolved["PYTHONPATH"] == sep.join(
-        [
-            "/shared/prod/lib/python",
-            "/existing/python",
-            numpy + "/lib/python",
-            pillow + "/lib/python",
-            openexr + "/lib/python",
-            "/shared/prod/apps/tools/lib/python",
-        ]
-    )
-    expected_path = ["/shared/prod/bin", "/system/bin"]
-    if platform == "windows":
-        expected_path += [pillow + "/bin", openexr + "/bin"]
-    assert resolved["PATH"] == sep.join(expected_path)
+    assert resolved["PYTHONPATH"].split(sep) == [
+        resolved["DEPLOY_ROOT"] + "/lib/python",
+        resolved["TOOLS_SHARED_LIB_PATH"],
+        resolved["TOOLS_RUNTIME_LIB_PATH"],
+        "/existing/python",
+    ]
+    assert resolved["PATH"].split(sep) == [
+        resolved["DEPLOY_ROOT"] + "/bin",
+        resolved["TOOLS_SHARED_BIN_PATH"],
+        resolved["TOOLS_RUNTIME_BIN_PATH"],
+        "/system/bin",
+    ]
 
 
 @pytest.mark.parametrize("platform", ["linux", "darwin", "windows"])
-def test_openexr_example_includes_numpy(monkeypatch, platform):
+def test_default_example_includes_tools(monkeypatch, platform):
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "examples" / "tools"
     monkeypatch.setattr(env_module, "seen_stacks", set())
     monkeypatch.setenv("ENVPATH", str(root))
-    raw = load_environ("openexr", platform=platform, scope=str(root))
-    assert [source.namespace() for source in raw.sources] == ["default", "numpy", "openexr"]
+    raw = load_environ("default", platform=platform, scope=str(root))
+    assert [source.namespace() for source in raw.sources] == [
+        "tools",
+        "default",
+    ]
 
 
-@pytest.mark.integration
-def test_numpy_example_detects_runtime(monkeypatch):
-    import os
-    import shutil
-    import subprocess
+def test_tools_example_detects_runtime(monkeypatch):
     import sys
     from pathlib import Path
 
     from envstack import config, util
 
     root = Path(__file__).resolve().parents[1] / "examples" / "tools"
-    monkeypatch.setenv(
-        "PATH", os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")
-    )
-    python = shutil.which("python")
-    if python is None:
-        pytest.skip("python is not available on PATH")
-    expected = subprocess.check_output(
-        [python, "-c", "import sys; print('%s.%s' % sys.version_info[:2])"], text=True
-    ).strip()
-    monkeypatch.setattr(config, "ALLOW_COMMANDS", True)
+    monkeypatch.setattr(config, "ALLOW_COMMANDS", False)
     monkeypatch.setattr(env_module, "seen_stacks", set())
     monkeypatch.setenv("ENVPATH", str(root))
-    monkeypatch.setenv("ROOT", "/shared")
-    monkeypatch.setenv("NUMPY_VERSION", "2.2.6")
-    monkeypatch.delenv("NUMPY_ROOT", raising=False)
+    monkeypatch.setenv("TOOLS_ROOT", "/shared/prod/tools")
     monkeypatch.delenv("PYTHONPATH", raising=False)
-    resolved = resolve_environ(load_environ("numpy", scope=str(root)))
+    resolved = resolve_environ(load_environ("tools", scope=str(root)))
+    runtime = config.runtime_environ()
+    expected = "{}.{}".format(*sys.version_info[:2])
     assert util.split_paths(resolved["PYTHONPATH"]) == [
-        "/shared/prod/lib/python",
-        f"/shared/prod/tools/numpy/2.2.6/{config.PLATFORM}/python{expected}/lib/python",
+        "/shared/prod/tools/lib/python",
+        "/shared/prod/tools/{}/{}/python{}/lib/python".format(
+            runtime["ENVSTACK_PLATFORM"], runtime["ENVSTACK_ARCH"], expected
+        ),
     ]
 
 

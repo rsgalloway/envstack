@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- remove the standalone PySide6 example and redundant package-specific tools stacks.
+
+### Added
+
+- add `ENVSTACK_ARCH` with distman-compatible architecture names and updated tools deployment examples using runtime-specific `PYTHONPATH` and `PATH`.
+
 ---
 
 ## [1.0.6] - 2026-12-01

@@ -32,23 +32,28 @@ shell exports, `init()`, and subprocess wrappers.
 | Name | Value |
 | --- | --- |
 | `ENVSTACK_PLATFORM` | Host `platform.system().lower()`: typically `linux`, `darwin`, or `windows`. |
+| `ENVSTACK_ARCH` | Lowercase host `platform.machine()`, with `amd64` normalized to `x86_64` and `aarch64` to `arm64`, matching distman installation paths. |
 | `ENVSTACK_ON_POSIX` | `"1"` on POSIX, otherwise `"0"`. |
 | `ENVSTACK_OS_NAME` | Host `os.name`, typically `posix` or `nt`. |
 | `ENVSTACK_PYVERSION` | Loading interpreter's major.minor version, such as `"3.10"`. |
 
-All four values remain strings after resolution and are left plaintext when
+All five values remain strings after resolution and are left plaintext when
 encrypting a loaded environment. They describe the process
 running envstack: selecting another YAML platform does not change them, and
 launching a different Python executable does not change the reported version.
 Use the intended interpreter to run envstack when selecting Python package paths.
 
-These four names override stack definitions and inherited process values before
+These five names override stack definitions and inherited process values before
 resolving references, including `ENVPATH`. They are omitted from baked files;
 references to them remain and are evaluated when that file is loaded.
 
 ```yaml
 PYTHONPATH: ${DEPLOY_ROOT}/lib/python${ENVSTACK_PYVERSION}
 ```
+
+For shared and platform/architecture/runtime-specific wheel directories, see the
+[tools deployment example](examples/tools.md). Architecture describes the host
+reported by Python; this metadata is not a wheel compatibility or ABI check.
 
 This requires no embedded command and works with `ALLOW_COMMANDS` disabled.
 Use `ENVSTACK_PYVERSION`; no `ENVSTACK_PYTHON_VERSION` alias is injected.
@@ -81,7 +86,7 @@ influence a subsequently launched envstack process.
 
 Use application-specific names, such as `MYAPP_CACHE_ROOT`, for application
 settings. Keep `ENVSTACK_*` for envstack integration, and avoid repurposing the
-runtime control names above. Only the four auto-injected metadata names above are reserved; other prefixed
+runtime control names above. Only the five auto-injected metadata names above are reserved; other prefixed
 names are not rejected or overwritten merely because of their prefix.
 There is no separate runtime lookup syntax or implicit `ENVSTACK_*` variable
 expansion mechanism.
@@ -97,7 +102,7 @@ The current collision behavior is:
   keys. Do not use key names for unrelated data.
 - A nonempty stack-defined `STACK` overrides the loader's default metadata value.
 
-The four metadata names always receive runtime values during loading. Applications should not assume that writing a runtime-looking name
+The five metadata names always receive runtime values during loading. Applications should not assume that writing a runtime-looking name
 inside a stack changes envstack's own state.
 
 ## Inspect Before Applying
