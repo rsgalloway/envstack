@@ -223,7 +223,9 @@ stay intact for downstream tooling.
 
 ## Command Substitution
 
-Variable expansion and command substitution can be combined:
+For the loading interpreter version, use `${ENVSTACK_PYVERSION}` without
+enabling commands (see [Runtime context](runtime-context.md)). For other dynamic
+values, variable expansion and command substitution can be combined:
 
 ```yaml
 PYVERSION: $(python -c "import sys; print(f'{sys.version_info[0]}.{sys.version_info[1]}')")

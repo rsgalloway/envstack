@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- add `ENVSTACK_ARCH` with distman-compatible architecture names and updated tools deployment examples using runtime-specific `PYTHONPATH` and `PATH`.
+
+- inject reserved runtime metadata into loaded environments and subprocesses: `ENVSTACK_PLATFORM`, `ENVSTACK_ON_POSIX`, `ENVSTACK_OS_NAME`, and `ENVSTACK_PYVERSION` (#118).
+
+### Changed
+
+- use `${ENVSTACK_PYVERSION}` in Python package examples so command substitution is no longer required.
+
+### Removed
+
+- remove the standalone PySide6 example and redundant package-specific tools stacks.
+
 ---
 
 ## [1.0.5] - 2026-10-17

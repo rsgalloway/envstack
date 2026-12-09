@@ -322,6 +322,8 @@ class Env(dict):
             for key, value in source.data.items():
                 if isinstance(value, dict):
                     for k, v in value.items():
+                        if k in config.RUNTIME_ENV_VARS:
+                            continue
                         if k in self:
                             v = self[k]
                         node_class = get_node_class(v)
@@ -337,6 +339,8 @@ class Env(dict):
                     continue
                 if isinstance(value, dict):
                     for k, v in value.items():
+                        if k in config.RUNTIME_ENV_VARS:
+                            continue
                         if k in self and key == "all":  # override only in "all"
                             v = self[k]
                         node_class = get_node_class(v)
@@ -349,7 +353,7 @@ class Env(dict):
 
         # add/override with values from the current environment
         for key, value in self.items():
-            if key == "STACK" or key in seen_keys:
+            if key == "STACK" or key in config.RUNTIME_ENV_VARS or key in seen_keys:
                 continue
             baked.data["all"][key] = get_node_class(value)(value)
 
@@ -804,6 +808,9 @@ def encrypt_environ(env: dict, node_class: BaseNode = EncryptedNode, encrypt: bo
     resolved_env.update(get_keys_from_env(os.environ))
 
     for k, v in env_copy.items():
+        if k in config.RUNTIME_ENV_VARS:
+            encrypted_env[k] = v
+            continue
         if type(v) not in custom_node_types:
             # TODO: use to_yaml() method to serialize instead?
             node = node_class(v)
@@ -838,7 +845,8 @@ def load_environ(
     encrypt: bool = False,
 ):
     """Loads raw environment for a given stack namespace.
-    Adds "STACK" key to environment, and sets the value to `name`.
+    Adds "STACK" and reserved ENVSTACK_* runtime metadata. Runtime metadata
+    overrides stack definitions and describes the loading process.
 
     To load an environment for a given namespace, where the scope is the current
     working directory (cwd):
@@ -891,6 +899,9 @@ def load_environ(
                 continue
             env.load_source(source, platform=platform)
             seen_paths.append(source.path)
+
+        # Supply reserved values before resolving ENVPATH for subsequent stacks.
+        env.update(config.runtime_environ())
 
         # add the stack name to the environment
         if not env.get("STACK"):

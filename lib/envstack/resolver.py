@@ -293,7 +293,9 @@ def resolve_environment(env):
     resolved.platform = env.platform
     resolver = _StackResolver(env_copy, definitions, platform=env.platform)
     for key in list(env_copy):
-        resolved[key] = util.safe_eval(resolver.resolve(key))
+        value = resolver.resolve(key)
+        # Keep runtime metadata subprocess-safe, especially Python 3.10 (not 3.1).
+        resolved[key] = value if key in config.RUNTIME_ENV_VARS else util.safe_eval(value)
     return resolved
 
 

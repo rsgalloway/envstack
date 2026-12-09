@@ -45,6 +45,7 @@ import pytest
 from helpers import create_test_root, update_env_file
 
 import envstack
+from envstack import config
 from envstack.encrypt import AESGCMEncryptor, FernetEncryptor
 
 pytestmark = pytest.mark.skipif(
@@ -70,6 +71,17 @@ def make_command(envstack_bin: str, filename: str, *args: str):
         return f'{envstack_cmd} & type "{filename}"'
     else:
         return f'{envstack_cmd}; cat "{filename}"'
+
+
+def with_runtime_metadata(output):
+    """Include the loader's runtime values in full CLI output expectations."""
+    metadata = "".join(
+        "{}={}\n".format(key, value) for key, value in sorted(config.runtime_environ().items())
+    )
+    lines = output.splitlines(keepends=True)
+    index = next(i for i, line in enumerate(lines) if line.startswith("ENVPATH="))
+    lines.insert(index + 1, metadata)
+    return "".join(lines)
 
 
 class TestUnresolved(unittest.TestCase):
@@ -102,7 +114,7 @@ STACK=default
         output = subprocess.check_output(
             self.envstack_bin + " -u", shell=True, universal_newlines=True
         )
-        self.assertEqual(output, expected_output)
+        self.assertEqual(output, with_runtime_metadata(expected_output))
 
     def test_dev(self):
         expected_output = (
@@ -121,7 +133,7 @@ STACK=dev
         )
         command = "%s dev -u" % self.envstack_bin
         output = subprocess.check_output(command, shell=True, universal_newlines=True)
-        self.assertEqual(output, expected_output)
+        self.assertEqual(output, with_runtime_metadata(expected_output))
 
     def test_hello(self):
         expected_output = (
@@ -141,7 +153,7 @@ STACK=hello
         )
         command = "%s hello -u" % self.envstack_bin
         output = subprocess.check_output(command, shell=True, universal_newlines=True)
-        self.assertEqual(output, expected_output)
+        self.assertEqual(output, with_runtime_metadata(expected_output))
 
     def test_thing(self):
         expected_output = r"""CHAR_LIST=['a', 'b', 'c', '${HELLO}']
@@ -164,7 +176,7 @@ YES=1
 """
         command = "%s thing -u" % self.envstack_bin
         output = subprocess.check_output(command, shell=True, universal_newlines=True)
-        self.assertEqual(output, expected_output)
+        self.assertEqual(output, with_runtime_metadata(expected_output))
 
 
 class TestEncrypt(unittest.TestCase):
@@ -200,6 +212,7 @@ PYTHONPATH=JHtERVBMT1lfUk9PVH0vbGliL3B5dGhvbjoke1BZVEhPTlBBVEh9
 ROOT=L21udC9waXBl
 STACK=ZGVmYXVsdA==
 """
+        expected_output = with_runtime_metadata(expected_output)
         command = "%s -u --encrypt" % self.envstack_bin
         output = subprocess.check_output(command, shell=True, universal_newlines=True)
         self.assertEqual(output, expected_output)
@@ -249,6 +262,7 @@ PYTHONPATH=JHtST09UfS9kZXYvbGliL3B5dGhvbjoke1JPT1R9L3Byb2QvbGliL3B5dGhvbjoke1BZV
 ROOT=L21udC9waXBl
 STACK=ZGV2
 """
+        expected_output = with_runtime_metadata(expected_output)
         command = "%s dev -u --encrypt" % self.envstack_bin
         output = subprocess.check_output(command, shell=True, universal_newlines=True)
         self.assertEqual(output, expected_output)
