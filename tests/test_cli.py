@@ -5,7 +5,6 @@ import sys
 import pytest
 
 from envstack import cli
-from envstack import env as env_module
 
 
 @pytest.fixture
@@ -13,7 +12,6 @@ def run_cli(tmp_path, monkeypatch, capsys):
     (tmp_path / "sample.env").write_text("all:\n  ROOT: /base\n  LIB: ${ROOT}/lib\n  EMPTY: ''\n")
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ENVPATH", str(tmp_path))
-    monkeypatch.setattr(env_module, "seen_stacks", set())
 
     def run(*args):
         monkeypatch.setattr(sys, "argv", ["envstack", *args])

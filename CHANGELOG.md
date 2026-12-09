@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- keep include discovery local to each traversal so repeated environment loads retain included stacks after cache expiration (#151).
+
 ### Added
 
 - add `ENVSTACK_ARCH` with distman-compatible architecture names and updated tools deployment examples using runtime-specific `PYTHONPATH` and `PATH`.

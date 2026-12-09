@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from envstack import env as env_module
 from envstack.env import load_environ, resolve_environ
 
 
@@ -29,7 +28,6 @@ def test_tools_runtime_paths(monkeypatch, system, machine, arch, version):
     monkeypatch.setattr(config.platform, "machine", lambda: machine)
     monkeypatch.setattr(config.sys, "version_info", version)
     platform = system.lower()
-    monkeypatch.setattr(env_module, "seen_stacks", set())
     env = resolve_environ(load_environ("default", platform=platform))
     runtime = "/studio/custom-tools/{}/{}/python{}.{}".format(platform, arch, *version)
     separator = ";" if platform == "windows" else ":"

@@ -38,6 +38,7 @@ import re
 import string
 from collections import defaultdict
 from pathlib import Path
+from typing import List, Optional, Tuple
 
 import yaml  # noqa
 
@@ -51,9 +52,6 @@ delimiter_pattern = re.compile("(?![^{]*})[;:]+")
 
 # stores environment when calling envstack.save()
 saved_environ = None
-
-# stores seen stack names when getting sources
-seen_stacks = set()
 
 
 class Source(object):
@@ -406,28 +404,37 @@ class Env(dict):
 
 @util.cache
 def get_sources(
-    *names,
-    scope: str = None,
+    *names: str,
+    scope: Optional[str] = None,
     ignore_missing: bool = config.IGNORE_MISSING,
     envpath: str = os.environ.get("ENVPATH", ""),
-):
+    skip_stacks: Tuple[str, ...] = (),
+) -> List[Source]:
     """
     Returns a list of Source objects for a given list of .env basenames.
+
+    Discovery state is local to this traversal. Callers composing multiple stacks
+    can supply already-loaded include names through ``skip_stacks``; explicitly
+    requested stacks are still searched. This immutable context is part of the
+    cache key, so cached results remain specific to the current load.
 
     :param names: list of .env file names to search for.
     :param scope: filesystem path defining the scope to walk up to.
     :param ignore_missing: ignore missing .env files.
     :param envpath: colon-separated list of directories to search for .env files
+    :param skip_stacks: tuple of include names already loaded in the current environment.
     :raises TemplateNotFound: if a file is not found in ENVPATH or scope.
+    :raises ValueError: if an include refers to a stack currently being loaded.
     :returns: list of Source objects for the given stack names.
     """
     loaded_files = []
     sources = []
     loading_stack = set()
+    seen_stacks = set(skip_stacks)
 
     scope = Path(scope or os.getcwd()).resolve()
 
-    def _walk_to_scope(current_path):
+    def _walk_to_scope(current_path: Path) -> List[str]:
         """Generate directories from the current path up to the scope."""
         paths = []
         while current_path != scope.parent:
@@ -443,7 +450,7 @@ def get_sources(
     envpath_dirs.reverse()
     search_paths = envpath_dirs + scope_dirs
 
-    def _find_files(file_basename):
+    def _find_files(file_basename: str) -> List[Path]:
         """Find .env files in the search paths."""
         if not file_basename.endswith(".env"):
             file_basename += ".env"
@@ -463,9 +470,17 @@ def get_sources(
             raise TemplateNotFound(f"{file_basename} not found in ENVPATH or scope.")  # noqa
         return found_files
 
-    def _load_file(file_basename):
-        """Recursively load .env files and their includes."""
-        seen_stacks.add(os.path.splitext(file_basename)[0])
+    def _load_file(file_basename: str, is_include: bool = False) -> None:
+        """Append sources in include-first order, rejecting active include cycles.
+
+        Only includes skip previously seen stack names. Explicit requests still
+        search for matching files, which may differ after an ENVPATH change.
+        """
+        stack_name = file_basename[:-4] if file_basename.endswith(".env") else file_basename
+        if stack_name in loading_stack:
+            raise ValueError(f"Cyclic dependency detected in {file_basename}")
+        if is_include and stack_name in seen_stacks:
+            return
 
         # check if we're sourcing a file or a namespace
         if file_basename.endswith(".env") and os.path.exists(file_basename):
@@ -478,25 +493,22 @@ def get_sources(
             if file_path in loaded_files:
                 continue
 
-            if file_basename in loading_stack:
-                raise ValueError(f"Cyclic dependency detected in {file_basename}")
-
             source = Source(file_path)
             if source in sources:
                 continue
 
-            loading_stack.add(file_basename)
+            loading_stack.add(stack_name)
 
-            # parse included files recursively, don't include if already seen
+            # Parse includes with traversal-local cycle detection and deduplication.
             for include_basename in source.includes():
-                if include_basename in seen_stacks:
-                    continue
-                _load_file(include_basename)
+                _load_file(include_basename, is_include=True)
 
             # add current file to the loaded list after processing includes
             loaded_files.append(file_path)
             sources.append(source)
-            loading_stack.remove(file_basename)
+            loading_stack.remove(stack_name)
+
+        seen_stacks.add(stack_name)
 
     # process each stack in the list
     for name in names:
@@ -692,10 +704,6 @@ def revert():
         >>> envstack.revert()
     """
     global saved_environ
-    global seen_stacks
-
-    # clear the seen stacks
-    seen_stacks = set()
 
     # nothing to revert to
     if saved_environ is None:
@@ -884,6 +892,7 @@ def load_environ(
 
     # dedupe sources based on paths
     seen_paths = []
+    seen_stacks = set()
 
     # get and load stack sources in order
     for stack_name in name:
@@ -892,6 +901,7 @@ def load_environ(
             envpath=envpath,
             scope=scope,
             ignore_missing=ignore_missing,
+            skip_stacks=tuple(sorted(seen_stacks)),
         )
         for source in sources:
             # don't load the same source more than once
@@ -899,6 +909,7 @@ def load_environ(
                 continue
             env.load_source(source, platform=platform)
             seen_paths.append(source.path)
+            seen_stacks.add(os.path.splitext(os.path.basename(source.path))[0])
 
         # Supply reserved values before resolving ENVPATH for subsequent stacks.
         env.update(config.runtime_environ())

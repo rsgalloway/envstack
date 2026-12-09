@@ -1,0 +1,121 @@
+"""Independent include discovery across cached environment loads (#151)."""
+
+import os
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Callable, Dict, Optional, Sequence, Tuple
+
+import pytest
+import yaml
+
+from envstack import env, util
+
+
+@pytest.fixture
+def discovery(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Tuple[SimpleNamespace, Callable[..., None]]:
+    """Create a shared include graph and an independently adjustable cache clock."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("ENVPATH", str(tmp_path))
+    # Advance only the cache clock, without sleeping or changing global time.
+    clock = SimpleNamespace(now=1000.0)
+    monkeypatch.setattr(util, "time", SimpleNamespace(time=lambda: clock.now))
+
+    def write(
+        name: str, values: Optional[Dict[str, str]] = None, includes: Sequence[str] = ()
+    ) -> None:
+        """Write a stack fixture with platform-independent values and includes."""
+        (tmp_path / (name + ".env")).write_text(
+            yaml.safe_dump({"include": list(includes), "all": values or {}})
+        )
+
+    write("base", {"COLOR_MAPPING": "present", "ORDER": "base"})
+    write("first", {"FIRST": "present", "ORDER": "${ORDER}:first"}, ["base"])
+    write("second", {"SECOND": "present", "ORDER": "${ORDER}:second"}, ["base"])
+    write("app", {}, ["first", "second"])
+    return clock, write
+
+
+def test_repeated_loads_before_and_after_cache_expiration(discovery) -> None:
+    """Cache hits and expired entries retain the same complete include graph."""
+    clock, _ = discovery
+    first = env.load_environ("app")
+    cached = env.load_environ("app")
+    assert cached.sources[0] is first.sources[0]
+
+    clock.now += util.CACHE_TIMEOUT + 1
+    refreshed = env.load_environ("app")
+    assert refreshed.sources[0] is not first.sources[0]
+    for loaded in (first, cached, refreshed):
+        assert loaded["COLOR_MAPPING"] == "present"
+        assert [s.namespace() for s in loaded.sources] == ["base", "first", "second", "app"]
+        assert env.resolve_environ(loaded)["ORDER"] == "base:first:second"
+
+
+def test_different_stacks_keep_shared_includes(discovery) -> None:
+    """Independent loads must each discover their shared base."""
+    first = env.load_environ("first")
+    second = env.load_environ("second")
+    assert first["COLOR_MAPPING"] == second["COLOR_MAPPING"] == "present"
+    assert [s.namespace() for s in second.sources] == ["base", "second"]
+
+
+@pytest.mark.parametrize("names", [("first", "second"), ("second", "first")])
+def test_multiple_stacks_keep_order_and_deduplicate(discovery, names) -> None:
+    """Shared includes load once while explicit stack order controls accumulation."""
+    clock, _ = discovery
+    for _ in range(2):
+        loaded = env.load_environ(names)
+        assert [s.namespace() for s in loaded.sources] == ["base", *names]
+        assert loaded["FIRST"] == loaded["SECOND"] == "present"
+        assert env.resolve_environ(loaded)["ORDER"] == ":".join(["base", *names])
+        sources = env.get_sources(*names, envpath=os.environ["ENVPATH"])
+        assert [s.namespace() for s in sources] == ["base", *names]
+        clock.now += util.CACHE_TIMEOUT + 1
+
+
+@pytest.mark.parametrize("includes", [["loop"], ["other"], ["loop.env"]])
+def test_cycles_raise_and_do_not_poison_later_loads(discovery, includes) -> None:
+    """Failed traversals leave no state that affects subsequent discovery."""
+    _, write = discovery
+    write("loop", includes=includes)
+    write("other", includes=["loop"])
+    for _ in range(2):
+        with pytest.raises(ValueError, match="Cyclic dependency detected"):
+            env.load_environ("loop")
+    assert env.load_environ("first")["COLOR_MAPPING"] == "present"
+
+
+def test_init_reloads_includes_and_revert_restores_environment(discovery, monkeypatch) -> None:
+    """Repeated activation retains includes and revert restores the saved environment."""
+    clock, _ = discovery
+    monkeypatch.delenv("COLOR_MAPPING", raising=False)
+    monkeypatch.setattr(env, "saved_environ", None)
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    original = dict(os.environ)
+    try:
+        env.init("first")
+        assert os.environ["COLOR_MAPPING"] == "present"
+        os.environ.pop("COLOR_MAPPING")
+        clock.now += util.CACHE_TIMEOUT + 1
+        env.init("first")
+        assert os.environ["COLOR_MAPPING"] == "present"
+    finally:
+        env.revert()
+    assert dict(os.environ) == original
+    assert env.load_environ("second")["COLOR_MAPPING"] == "present"
+
+
+def test_cached_discovery_respects_each_loads_include_context(discovery) -> None:
+    """Cached sources distinguish standalone and composed include contexts."""
+    # The second stack has different include context alone and after the first.
+    standalone = env.load_environ("second")
+    combined = env.load_environ(["first", "second"])
+    repeated = env.load_environ("second")
+    assert [s.namespace() for s in standalone.sources] == ["base", "second"]
+    assert [s.namespace() for s in combined.sources] == ["base", "first", "second"]
+    assert [s.namespace() for s in repeated.sources] == ["base", "second"]
+    assert env.resolve_environ(combined)["ORDER"] == "base:first:second"
+    assert env.resolve_environ(repeated)["ORDER"] == "base:second"
