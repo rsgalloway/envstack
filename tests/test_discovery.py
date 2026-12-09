@@ -31,27 +31,32 @@ def discovery(
             yaml.safe_dump({"include": list(includes), "all": values or {}})
         )
 
-    write("base", {"COLOR_MAPPING": "present", "ORDER": "base"})
-    write("first", {"FIRST": "present", "ORDER": "${ORDER}:first"}, ["base"])
-    write("second", {"SECOND": "present", "ORDER": "${ORDER}:second"}, ["base"])
+    write("base", {"COLOR_MAPPING": "present", "ORDER": "/base"})
+    write("first", {"FIRST": "present", "ORDER": "${ORDER}:/first"}, ["base"])
+    write("second", {"SECOND": "present", "ORDER": "${ORDER}:/second"}, ["base"])
     write("app", {}, ["first", "second"])
     return clock, write
 
 
-def test_repeated_loads_before_and_after_cache_expiration(discovery) -> None:
+@pytest.mark.parametrize("platform,separator", [("linux", ":"), ("darwin", ":"), ("windows", ";")])
+def test_repeated_loads_before_and_after_cache_expiration(
+    discovery, platform: str, separator: str
+) -> None:
     """Cache hits and expired entries retain the same complete include graph."""
     clock, _ = discovery
-    first = env.load_environ("app")
-    cached = env.load_environ("app")
+    first = env.load_environ("app", platform=platform)
+    cached = env.load_environ("app", platform=platform)
     assert cached.sources[0] is first.sources[0]
 
     clock.now += util.CACHE_TIMEOUT + 1
-    refreshed = env.load_environ("app")
+    refreshed = env.load_environ("app", platform=platform)
     assert refreshed.sources[0] is not first.sources[0]
     for loaded in (first, cached, refreshed):
         assert loaded["COLOR_MAPPING"] == "present"
         assert [s.namespace() for s in loaded.sources] == ["base", "first", "second", "app"]
-        assert env.resolve_environ(loaded)["ORDER"] == "base:first:second"
+        assert env.resolve_environ(loaded)["ORDER"] == separator.join(
+            ["/base", "/first", "/second"]
+        )
 
 
 def test_different_stacks_keep_shared_includes(discovery) -> None:
@@ -63,14 +68,19 @@ def test_different_stacks_keep_shared_includes(discovery) -> None:
 
 
 @pytest.mark.parametrize("names", [("first", "second"), ("second", "first")])
-def test_multiple_stacks_keep_order_and_deduplicate(discovery, names) -> None:
+@pytest.mark.parametrize("platform,separator", [("linux", ":"), ("darwin", ":"), ("windows", ";")])
+def test_multiple_stacks_keep_order_and_deduplicate(
+    discovery, names, platform: str, separator: str
+) -> None:
     """Shared includes load once while explicit stack order controls accumulation."""
     clock, _ = discovery
     for _ in range(2):
-        loaded = env.load_environ(names)
+        loaded = env.load_environ(names, platform=platform)
         assert [s.namespace() for s in loaded.sources] == ["base", *names]
         assert loaded["FIRST"] == loaded["SECOND"] == "present"
-        assert env.resolve_environ(loaded)["ORDER"] == ":".join(["base", *names])
+        assert env.resolve_environ(loaded)["ORDER"] == separator.join(
+            ["/base"] + ["/" + name for name in names]
+        )
         sources = env.get_sources(*names, envpath=os.environ["ENVPATH"])
         assert [s.namespace() for s in sources] == ["base", *names]
         clock.now += util.CACHE_TIMEOUT + 1
@@ -108,14 +118,17 @@ def test_init_reloads_includes_and_revert_restores_environment(discovery, monkey
     assert env.load_environ("second")["COLOR_MAPPING"] == "present"
 
 
-def test_cached_discovery_respects_each_loads_include_context(discovery) -> None:
+@pytest.mark.parametrize("platform,separator", [("linux", ":"), ("darwin", ":"), ("windows", ";")])
+def test_cached_discovery_respects_each_loads_include_context(
+    discovery, platform: str, separator: str
+) -> None:
     """Cached sources distinguish standalone and composed include contexts."""
     # The second stack has different include context alone and after the first.
-    standalone = env.load_environ("second")
-    combined = env.load_environ(["first", "second"])
-    repeated = env.load_environ("second")
+    standalone = env.load_environ("second", platform=platform)
+    combined = env.load_environ(["first", "second"], platform=platform)
+    repeated = env.load_environ("second", platform=platform)
     assert [s.namespace() for s in standalone.sources] == ["base", "second"]
     assert [s.namespace() for s in combined.sources] == ["base", "first", "second"]
     assert [s.namespace() for s in repeated.sources] == ["base", "second"]
-    assert env.resolve_environ(combined)["ORDER"] == "base:first:second"
-    assert env.resolve_environ(repeated)["ORDER"] == "base:second"
+    assert env.resolve_environ(combined)["ORDER"] == separator.join(["/base", "/first", "/second"])
+    assert env.resolve_environ(repeated)["ORDER"] == separator.join(["/base", "/second"])
