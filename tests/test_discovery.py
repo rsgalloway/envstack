@@ -132,3 +132,28 @@ def test_cached_discovery_respects_each_loads_include_context(
     assert [s.namespace() for s in repeated.sources] == ["base", "second"]
     assert env.resolve_environ(combined)["ORDER"] == separator.join(["/base", "/first", "/second"])
     assert env.resolve_environ(repeated)["ORDER"] == separator.join(["/base", "/second"])
+
+
+@pytest.mark.parametrize("relative_path", [False, True])
+@pytest.mark.parametrize("qualified_include", [False, True])
+@pytest.mark.parametrize("explicit_first", [False, True])
+def test_path_qualified_stacks_do_not_hide_same_named_includes(
+    discovery, tmp_path: Path, qualified_include: bool, explicit_first: bool, relative_path: bool
+) -> None:
+    """Explicit paths and ENVPATH names retain distinct discovery identities."""
+    clock, write = discovery
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    custom_base = custom / "base.env"
+    custom_base.write_text("all:\n  CUSTOM_ONLY: present\n")
+    custom_name = str(custom_base.relative_to(tmp_path) if relative_path else custom_base)
+    if qualified_include:
+        write("custom_app", includes=[custom_name])
+        custom_name = "custom_app"
+    names = [custom_name, "app"] if explicit_first else ["app", custom_name]
+
+    for elapsed in (0, util.CACHE_TIMEOUT + 1, 0):
+        clock.now += elapsed
+        loaded = env.load_environ(names)
+        assert loaded["CUSTOM_ONLY"] == "present"
+        assert loaded["COLOR_MAPPING"] == "present"

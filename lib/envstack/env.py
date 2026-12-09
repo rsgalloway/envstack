@@ -402,7 +402,6 @@ class Env(dict):
             return source
 
 
-@util.cache
 def get_sources(
     *names: str,
     scope: Optional[str] = None,
@@ -426,6 +425,27 @@ def get_sources(
     :raises TemplateNotFound: if a file is not found in ENVPATH or scope.
     :raises ValueError: if an include refers to a stack currently being loaded.
     :returns: list of Source objects for the given stack names.
+    """
+    sources, _ = _get_sources(
+        *names, scope=scope, ignore_missing=ignore_missing, envpath=envpath, skip_stacks=skip_stacks
+    )
+    return sources
+
+
+@util.cache
+def _get_sources(
+    *names: str,
+    scope: Optional[str] = None,
+    ignore_missing: bool = config.IGNORE_MISSING,
+    envpath: str = os.environ.get("ENVPATH", ""),
+    skip_stacks: Tuple[str, ...] = (),
+) -> Tuple[List[Source], Tuple[str, ...]]:
+    """Return sources and the identifiers visited during include discovery.
+
+    Preserve requested and included identifiers with only the .env suffix
+    removed: a qualified path must remain distinct from an ENVPATH stack name.
+    Cache the identifiers alongside the sources so cache hits and fresh traversals
+    supply identical context to the next stack in a composed environment.
     """
     loaded_files = []
     sources = []
@@ -514,7 +534,7 @@ def get_sources(
     for name in names:
         _load_file(name)
 
-    return sources
+    return sources, tuple(sorted(seen_stacks))
 
 
 def expandvars(var: str, env: Env = None, recursive: bool = False):
@@ -892,16 +912,16 @@ def load_environ(
 
     # dedupe sources based on paths
     seen_paths = []
-    seen_stacks = set()
+    seen_stacks: Tuple[str, ...] = ()
 
     # get and load stack sources in order
     for stack_name in name:
-        sources = get_sources(
+        sources, seen_stacks = _get_sources(
             stack_name,
             envpath=envpath,
             scope=scope,
             ignore_missing=ignore_missing,
-            skip_stacks=tuple(sorted(seen_stacks)),
+            skip_stacks=seen_stacks,
         )
         for source in sources:
             # don't load the same source more than once
@@ -909,7 +929,6 @@ def load_environ(
                 continue
             env.load_source(source, platform=platform)
             seen_paths.append(source.path)
-            seen_stacks.add(os.path.splitext(os.path.basename(source.path))[0])
 
         # Supply reserved values before resolving ENVPATH for subsequent stacks.
         env.update(config.runtime_environ())
