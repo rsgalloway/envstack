@@ -157,3 +157,45 @@ def test_path_qualified_stacks_do_not_hide_same_named_includes(
         loaded = env.load_environ(names)
         assert loaded["CUSTOM_ONLY"] == "present"
         assert loaded["COLOR_MAPPING"] == "present"
+
+
+@pytest.mark.parametrize("cycle", [False, True])
+def test_namespace_and_direct_filename_use_resolved_paths(
+    discovery, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cycle: bool
+) -> None:
+    """Same-named files can layer, but returning to the active shared file is a cycle."""
+    clock, write = discovery
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    write("base", {"LOCAL": "present", "VALUE": "local"})
+    includes = ["base.env", "base"] if cycle else ["base.env"]
+    shared_file = shared / "base.env"
+    shared_file.write_text(
+        yaml.safe_dump({"include": includes, "all": {"SHARED": "present", "VALUE": "shared"}})
+    )
+    monkeypatch.setenv("ENVPATH", str(shared))
+
+    for elapsed in (0, 0, util.CACHE_TIMEOUT + 1):
+        clock.now += elapsed
+        if cycle:
+            with pytest.raises(ValueError, match="Cyclic dependency detected"):
+                env.load_environ("base")
+        else:
+            loaded = env.load_environ("base")
+            assert loaded["LOCAL"] == loaded["SHARED"] == "present"
+            assert loaded["VALUE"] == "shared"
+            assert [Path(source.path).resolve() for source in loaded.sources] == [
+                tmp_path / "base.env",
+                shared_file,
+            ]
+
+
+@pytest.mark.parametrize("alias", ["./loop.env", "nested/../loop.env", "absolute"])
+def test_cycle_detection_resolves_path_aliases(discovery, tmp_path: Path, alias: str) -> None:
+    """A direct or indirect path back to the same active file must raise."""
+    _, write = discovery
+    (tmp_path / "nested").mkdir()
+    target = str(tmp_path / "loop.env") if alias == "absolute" else alias
+    write("loop", includes=[target])
+    with pytest.raises(ValueError, match="Cyclic dependency detected"):
+        env.load_environ("loop")

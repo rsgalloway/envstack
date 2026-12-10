@@ -38,7 +38,7 @@ import re
 import string
 from collections import defaultdict
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 
 import yaml  # noqa
 
@@ -423,7 +423,7 @@ def get_sources(
     :param envpath: colon-separated list of directories to search for .env files
     :param skip_stacks: tuple of include names already loaded in the current environment.
     :raises TemplateNotFound: if a file is not found in ENVPATH or scope.
-    :raises ValueError: if an include refers to a stack currently being loaded.
+    :raises ValueError: if an include resolves to a file currently being loaded.
     :returns: list of Source objects for the given stack names.
     """
     sources, _ = _get_sources(
@@ -447,9 +447,9 @@ def _get_sources(
     Cache the identifiers alongside the sources so cache hits and fresh traversals
     supply identical context to the next stack in a composed environment.
     """
-    loaded_files = []
-    sources = []
-    loading_stack = set()
+    loaded_files: Set[Path] = set()
+    sources: List[Source] = []
+    active_files: Set[Path] = set()
     seen_stacks = set(skip_stacks)
 
     scope = Path(scope or os.getcwd()).resolve()
@@ -493,13 +493,12 @@ def _get_sources(
     def _load_file(file_basename: str, is_include: bool = False) -> None:
         """Append sources in include-first order, rejecting active include cycles.
 
-        Only includes skip previously seen stack names. Explicit requests still
-        search for matching files, which may differ after an ENVPATH change.
+        Includes skip identifiers supplied by earlier stacks in this environment.
+        Within this traversal, resolved paths distinguish active files from files
+        already loaded, even when namespaces and direct filenames overlap.
         """
         stack_name = file_basename[:-4] if file_basename.endswith(".env") else file_basename
-        if stack_name in loading_stack:
-            raise ValueError(f"Cyclic dependency detected in {file_basename}")
-        if is_include and stack_name in seen_stacks:
+        if is_include and stack_name in skip_stacks:
             return
 
         # check if we're sourcing a file or a namespace
@@ -510,23 +509,23 @@ def _get_sources(
 
         # process each file independently
         for file_path in file_paths:
-            if file_path in loaded_files:
+            resolved_path = Path(file_path).resolve()
+            if resolved_path in active_files:
+                raise ValueError(f"Cyclic dependency detected in {file_basename}")
+            if resolved_path in loaded_files:
                 continue
 
             source = Source(file_path)
-            if source in sources:
-                continue
-
-            loading_stack.add(stack_name)
+            active_files.add(resolved_path)
 
             # Parse includes with traversal-local cycle detection and deduplication.
             for include_basename in source.includes():
                 _load_file(include_basename, is_include=True)
 
             # add current file to the loaded list after processing includes
-            loaded_files.append(file_path)
+            loaded_files.add(resolved_path)
             sources.append(source)
-            loading_stack.remove(stack_name)
+            active_files.remove(resolved_path)
 
         seen_stacks.add(stack_name)
 
