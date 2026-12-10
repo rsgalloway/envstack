@@ -417,7 +417,8 @@ def get_sources(
     can supply already-loaded namespace names or resolved direct-file paths
     through ``skip_stacks``; explicitly requested stacks are still searched.
     This immutable context is part of the cache key, so cached results remain
-    specific to the current load.
+    specific to the current load. The returned list can be reordered or edited
+    without changing cached source ordering. Source objects themselves are shared.
 
     :param names: list of .env file names to search for.
     :param scope: filesystem path defining the scope to walk up to.
@@ -431,7 +432,7 @@ def get_sources(
     sources, _, _ = _get_sources(
         *names, scope=scope, ignore_missing=ignore_missing, envpath=envpath, skip_stacks=skip_stacks
     )
-    return sources
+    return list(sources)
 
 
 @util.cache
@@ -528,7 +529,7 @@ def _get_sources(
             if resolved_path in loaded_files:
                 continue
 
-            source = Source(file_path)
+            source = Source(file_basename if is_direct else file_path)
             active_files.add(resolved_path)
 
             # Parse includes with traversal-local cycle detection and deduplication.
@@ -987,10 +988,9 @@ def trace_var(*name, var: str = None, scope: str = None):
     """
     # get the sources for the given stack(s)
     sources = get_sources(*name, scope=scope, ignore_missing=True)
-    sources.reverse()
 
-    # check for the variable in the env files
-    for source in sources:
+    # Check the most specific definitions first without changing discovery order.
+    for source in reversed(sources):
         data = load_file(source.path)
         env = data.get(config.PLATFORM, data.get("all", {}))
         if var in env:

@@ -228,3 +228,36 @@ def test_bare_filename_and_namespace_remain_distinct(
         assert loaded["LOCAL"] == loaded["SHARED"] == loaded["APP"] == "present"
         paths = [Path(source.path).resolve() for source in loaded.sources]
         assert len(paths) == len(set(paths)) == (4 if via_include else 3)
+
+
+def test_trace_var_preserves_cached_source_order(discovery, tmp_path: Path) -> None:
+    """Tracing the last definition must not reverse later source discovery."""
+    scope = str(tmp_path)
+    expected = ["base", "first"]
+    assert [source.namespace() for source in env.get_sources("first", scope=scope)] == expected
+    assert Path(env.trace_var("first", var="ORDER", scope=scope)) == tmp_path / "first.env"
+    assert [source.namespace() for source in env.get_sources("first", scope=scope)] == expected
+
+
+@pytest.mark.parametrize("mutation", ["reverse", "clear"])
+def test_get_sources_list_mutation_does_not_change_cached_loads(
+    discovery, tmp_path: Path, mutation: str
+) -> None:
+    """Callers can edit their result list without corrupting cached discovery."""
+    sources = env.get_sources("app", scope=str(tmp_path), envpath=str(tmp_path))
+    getattr(sources, mutation)()
+    repeated = env.get_sources("app", scope=str(tmp_path), envpath=str(tmp_path))
+    assert [source.namespace() for source in repeated] == ["base", "first", "second", "app"]
+    loaded = env.load_environ("app", scope=str(tmp_path))
+    assert [source.namespace() for source in loaded.sources] == ["base", "first", "second", "app"]
+    assert loaded["COLOR_MAPPING"] == loaded["FIRST"] == loaded["SECOND"] == "present"
+
+
+@pytest.mark.parametrize("spelling", ["base.env", "./base.env", "absolute"])
+def test_direct_sources_preserve_filename_strings(discovery, tmp_path: Path, spelling: str) -> None:
+    """Direct files retain their original string path and support Source.length()."""
+    filename = str(tmp_path / "base.env") if spelling == "absolute" else spelling
+    source = env.get_sources(filename, scope=str(tmp_path))[0]
+    assert source.path == filename
+    assert isinstance(source.path, str)
+    assert source.length() == len(filename)
