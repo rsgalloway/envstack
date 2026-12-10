@@ -199,3 +199,32 @@ def test_cycle_detection_resolves_path_aliases(discovery, tmp_path: Path, alias:
     write("loop", includes=[target])
     with pytest.raises(ValueError, match="Cyclic dependency detected"):
         env.load_environ("loop")
+
+
+@pytest.mark.parametrize("direct_first", [False, True])
+@pytest.mark.parametrize("via_include", [False, True])
+def test_bare_filename_and_namespace_remain_distinct(
+    discovery,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    direct_first: bool,
+    via_include: bool,
+) -> None:
+    """A direct base.env must not suppress base lookup or load one file twice."""
+    clock, write = discovery
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    write("base", {"LOCAL": "present", "ORDER": "/local"})
+    (shared / "base.env").write_text("all:\n  SHARED: present\n")
+    write("app", {"APP": "present"}, ["base"])
+    names = ["base.env", "app"] if direct_first else ["app", "base.env"]
+    if via_include:
+        write("bundle", {}, names)
+        names = ["bundle"]
+    monkeypatch.setenv("ENVPATH", str(shared))
+    for elapsed in (0, 0, util.CACHE_TIMEOUT + 1):
+        clock.now += elapsed
+        loaded = env.load_environ(names)
+        assert loaded["LOCAL"] == loaded["SHARED"] == loaded["APP"] == "present"
+        paths = [Path(source.path).resolve() for source in loaded.sources]
+        assert len(paths) == len(set(paths)) == (4 if via_include else 3)

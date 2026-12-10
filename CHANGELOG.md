@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- distinguish direct filenames from ENVPATH namespaces when composing stacks, and load each resolved source file only once.
+
 - keep include discovery local to each traversal so repeated environment loads retain included stacks after cache expiration (#151).
 
 ### Added
