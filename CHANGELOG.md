@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- rediscover includes through updated `ENVPATH` values between composed stacks, allowing new dev/project default layers while applying each resolved file only once.
+
+- distinguish direct filenames from ENVPATH namespaces when composing stacks, and load each resolved source file only once.
+
+- keep include discovery local to each traversal so repeated environment loads retain included stacks after cache expiration (#151).
+
 ### Added
 
 - add `ENVSTACK_ARCH` with distman-compatible architecture names and updated tools deployment examples using runtime-specific `PYTHONPATH` and `PATH`.

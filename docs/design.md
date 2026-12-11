@@ -139,6 +139,19 @@ In that case envstack resolves `mytool.env` from both directories, but the
 project-scoped definition has higher precedence because its directory appears
 first in `ENVPATH`.
 
+When loading multiple stacks, a resolved `ENVPATH` assignment takes effect for
+subsequent requested stacks and their includes. For example, if `dev.env` includes
+prod's `default.env` and then prepends a dev directory, a later `app.env` containing
+`include: [default]` also discovers the dev directory's `default.env`. Its values
+can override prod's values; each resolved source file is applied only once during
+the composed load. A previously applied parent file is still traversed when
+needed to discover its includes through the updated search path.
+
+Changing `ENVPATH` does not restart discovery of the current stack or automatically
+load another `default.env`. The updated path is used when discovering the next
+requested stack. New defaults participate when that discovery requests or includes
+`default`.
+
 ## Configuration ownership and revision control
 
 envstack deliberately separates configuration composition from source control

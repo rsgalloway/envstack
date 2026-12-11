@@ -5,14 +5,12 @@ import os
 import pytest
 import yaml
 
-from envstack import env as env_module
 from envstack.env import load_environ, resolve_environ
 
 
 @pytest.fixture
 def stacks(tmp_path, monkeypatch):
     monkeypatch.setenv("ENVPATH", str(tmp_path))
-    monkeypatch.setattr(env_module, "seen_stacks", set())
 
     def write(name, values, includes=()):
         data = {"include": list(includes)}
@@ -78,7 +76,6 @@ def test_literal_reset_and_final_root_override(stacks, monkeypatch, path_separat
     assert resolve_environ(load_environ("app", scope=str(root)))[
         "PYTHONPATH"
     ] == path_separator.join(["/reset", "/app"])
-    env_module.seen_stacks.clear()
     write("override", {"TOOLA_ROOT": "/custom"}, ["toola"])
     resolved = resolve_environ(load_environ("override", platform="windows", scope=str(root)))
     assert resolved["PYTHONPATH"] == ";".join(["/base", "ORIG", "/custom/windows"])
@@ -182,7 +179,6 @@ def test_tools_example_shared_includes(monkeypatch, platform):
     monkeypatch.setenv("PATH", "/system/bin")
     monkeypatch.setenv("PYTHONPATH", "/existing/python")
     monkeypatch.setattr(config, "ALLOW_COMMANDS", False)
-    monkeypatch.setattr(env_module, "seen_stacks", set())
     raw = load_environ(["default", "tools"], platform=platform)
     assert [source.namespace() for source in raw.sources] == [
         "tools",
@@ -209,7 +205,6 @@ def test_default_example_includes_tools(monkeypatch, platform):
     from pathlib import Path
 
     root = Path(__file__).resolve().parents[1] / "examples" / "tools"
-    monkeypatch.setattr(env_module, "seen_stacks", set())
     monkeypatch.setenv("ENVPATH", str(root))
     raw = load_environ("default", platform=platform, scope=str(root))
     assert [source.namespace() for source in raw.sources] == [
@@ -226,7 +221,6 @@ def test_tools_example_detects_runtime(monkeypatch):
 
     root = Path(__file__).resolve().parents[1] / "examples" / "tools"
     monkeypatch.setattr(config, "ALLOW_COMMANDS", False)
-    monkeypatch.setattr(env_module, "seen_stacks", set())
     monkeypatch.setenv("ENVPATH", str(root))
     monkeypatch.setenv("TOOLS_ROOT", "/shared/prod/tools")
     monkeypatch.delenv("PYTHONPATH", raising=False)
@@ -291,7 +285,6 @@ def test_empty_assignment_resets_inherited_paths(stacks, monkeypatch, variable, 
     resolved = resolve_environ(load_environ("reset", scope=str(root)))
     assert resolved[variable] == resolved["ALIAS"] == ""
 
-    env_module.seen_stacks.clear()
     write("app", {variable: "${" + variable + "}:/app"}, ["reset"])
     resolved = resolve_environ(load_environ("app", scope=str(root)))
     assert resolved[variable] == resolved["ALIAS"] == path_separator.join(["/app"])

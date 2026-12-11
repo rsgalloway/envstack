@@ -896,6 +896,8 @@ class TestIssues(unittest.TestCase):
         # update default.env to point to test root
         default_env_file = os.path.join(self.root, "prod", "env", "default.env")
         update_env_file(default_env_file, "ROOT", self.root)
+        # Both defaults now participate; keep both layers inside the temporary root.
+        update_env_file(os.path.join(self.root, "dev", "env", "default.env"), "ROOT", self.root)
 
         # update the dev hello.env to modify the PYEXE
         hello_env_file = os.path.join(self.root, "dev", "env", "hello.env")
@@ -946,6 +948,8 @@ class TestIssues(unittest.TestCase):
         expected_paths = [
             os.path.join(self.root, "prod", "env", "default.env"),
             os.path.join(self.root, "prod", "env", "dev.env"),
+            os.path.join(self.root, "dev", "env", "default.env"),
+            os.path.join(self.root, "dev", "env", "dev.env"),
             os.path.join(self.root, "prod", "env", "hello.env"),
             os.path.join(self.root, "dev", "env", "hello.env"),
         ]

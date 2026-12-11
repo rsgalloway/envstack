@@ -904,10 +904,12 @@ class TestIssues(unittest.TestCase):
         )
         self.assertEqual(output, expected_output)
 
-        # 'envstack dev hello' should include prod and dev sources
+        # Updated ENVPATH also discovers the dev defaults and includes.
         command = "%s dev hello --sources" % self.envstack_bin
         expected_output = f"""{self.root}/prod/env/default.env
 {self.root}/prod/env/dev.env
+{self.root}/dev/env/default.env
+{self.root}/dev/env/dev.env
 {self.root}/prod/env/hello.env
 {self.root}/dev/env/hello.env
 """
