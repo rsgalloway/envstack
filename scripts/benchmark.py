@@ -2,14 +2,15 @@
 """Compare the working tree with a Git baseline using isolated benchmark workers.
 
 Usage: python scripts/benchmark.py --baseline master --json /tmp/envstack-benchmark.json
-Timings exclude process startup and fixture creation. Correctness failures are
-reported without timing comparisons; they cannot masquerade as speed improvements.
+Library timings exclude process startup; CLI timings include it. Fixture creation
+and validation are untimed. Correctness failures are reported without timing comparisons; they cannot masquerade as speed improvements.
 """
 
 import argparse
 import json
 import os
 import platform
+import shutil
 import statistics
 import subprocess
 import sys
@@ -20,6 +21,11 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parents[1]
+EXAMPLE_SCENARIOS = tuple(
+    "example_{}_{}".format(example, operation)
+    for example in ("default", "tools", "dev", "project")
+    for operation in ("cold_resolve", "warm_resolve", "cold_init", "warm_init", "revert", "cli")
+)
 SCENARIOS = (
     "cold_shared",
     "warm_shared",
@@ -28,7 +34,10 @@ SCENARIOS = (
     "warm_deep",
     "collision",
     "envpath",
-)
+    "cold_init",
+    "warm_init",
+    "revert",
+) + EXAMPLE_SCENARIOS
 
 
 def git(*args: str) -> str:
@@ -58,6 +67,209 @@ def export_baseline(commit: str, destination: Path) -> None:
                 raise ValueError("Unsupported baseline archive entry: " + member.name)
 
 
+def activation_worker(
+    root: Path, scenario: str, iterations: int, expected: Dict[str, str]
+) -> Dict[str, Any]:
+    """Time activation or restoration separately, checking process state each cycle.
+
+    Use 20 import paths with ten shared between the old and new environment.
+    Pair every init with revert so iterations start from identical state. Setup,
+    the opposite operation, and validation are excluded from the timer.
+    """
+    from envstack import env
+
+    paths = [str(root / ("python_{}".format(index))) for index in range(30)]
+    old_paths, new_paths = paths[:20], paths[10:]
+    os.environ["PYTHONPATH"] = os.pathsep.join(old_paths)
+    sys.path[:0] = old_paths
+    original_path = sys.path
+    before_path = sys.path[:]
+    before_environ = dict(os.environ)
+    app = root / "app.env"
+    data = json.loads(app.read_text())
+    data["all"]["PYTHONPATH"] = os.pathsep.join(new_paths)
+    app.write_text(json.dumps(data))
+    activated_path = new_paths + before_path[20:]
+
+    def check_active() -> None:
+        """Verify activation values and exact path ordering outside the timer."""
+        if any(os.environ.get(key) != value for key, value in expected.items()):
+            raise ValueError("Activation lost fixture values")
+        if os.environ.get("PYTHONPATH") != os.pathsep.join(new_paths):
+            raise ValueError("Activation produced an incorrect PYTHONPATH")
+        if sys.path is not original_path or sys.path != activated_path:
+            raise ValueError("Activation produced incorrect import paths")
+
+    def check_restored() -> None:
+        """Ensure each cycle restores both the environment and the import paths."""
+        if dict(os.environ) != before_environ or env.saved_environ is not None:
+            raise ValueError("Revert did not restore the original environment")
+        if sys.path is not original_path or sys.path != before_path:
+            raise ValueError("Revert did not restore the original import paths")
+
+    try:
+        if scenario != "cold_init":
+            env.init("app")
+            check_active()
+            env.revert()
+            check_restored()
+        count = 1 if scenario == "cold_init" else iterations
+        elapsed = 0.0
+        for _ in range(count):
+            start = time.perf_counter()
+            env.init("app")
+            init_elapsed = time.perf_counter() - start
+            check_active()
+            start = time.perf_counter()
+            env.revert()
+            revert_elapsed = time.perf_counter() - start
+            check_restored()
+            elapsed += revert_elapsed if scenario == "revert" else init_elapsed
+        return {"valid": True, "seconds_per_load": elapsed / count, "loads": count}
+    except (ValueError, KeyError, RecursionError) as error:
+        return {"valid": False, "error": str(error)}
+
+
+def example_worker(repo: Path, root: Path, scenario: str, iterations: int) -> Dict[str, Any]:
+    """Measure real examples with isolated roots and explicit expected results.
+
+    Both revisions use the candidate's example files, changing only the ROOT
+    values to avoid host mounts. Project discovery adds a tiny site-specific
+    stack, as a deployment would. Resolution includes discovery; init includes
+    resolution and process updates. Revert excludes its prerequisite activation.
+    """
+    import yaml
+
+    from envstack import config, env
+
+    _, example, operation = scenario.split("_", 2)
+    fixture = root / "env"
+    fixture.mkdir()
+    pipe = (root / "pipe").as_posix()
+    folders = ["tools"] if example == "tools" else ["default"]
+    if example == "project":
+        folders.append("project")
+    for folder in folders:
+        for source in (ROOT / "examples" / folder).glob("*.env"):
+            data = yaml.safe_load(source.read_text())
+            for section in data.values():
+                if isinstance(section, dict) and "ROOT" in section:
+                    section["ROOT"] = pipe
+            (fixture / source.name).write_text(yaml.safe_dump(data))
+
+    # Avoid inheriting user overrides and paths into the measured workload.
+    retained = {
+        key: value
+        for key, value in os.environ.items()
+        if key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME")
+    }
+    os.environ.clear()
+    os.environ.update(retained)
+    inherited_python = (root / "inherited_python").as_posix()
+    inherited_bin = (root / "inherited_bin").as_posix()
+    os.environ.update(ENVPATH=str(fixture), PYTHONPATH=inherited_python, PATH=inherited_bin)
+    sys.path.insert(0, inherited_python)
+    names = ["default"] if example in ("default", "tools") else [example]
+    environment = "dev" if example == "dev" else "prod"
+    source_count = 2 if example in ("dev", "tools") else 1
+    if example == "project":
+        environment = "demo"
+        names.append("demo")
+        project_env = Path(pipe) / "demo" / "env"
+        project_env.mkdir(parents=True)
+        (project_env / "demo.env").write_text(json.dumps({"all": {"PROJECT": "demo"}}))
+        source_count = 3
+
+    deploy = pipe + "/" + environment
+    python_paths = [deploy + "/lib/python"]
+    bin_paths = [deploy + "/bin"]
+    if example in ("dev", "project"):
+        python_paths.append(pipe + "/prod/lib/python")
+        bin_paths.append(pipe + "/prod/bin")
+    if example == "tools":
+        machine = platform.machine().lower()
+        arch = {"amd64": "x86_64", "aarch64": "arm64"}.get(machine, machine)
+        runtime = "{}/tools/{}/{}/python{}.{}".format(
+            deploy, config.PLATFORM, arch, *sys.version_info[:2]
+        )
+        python_paths.extend([deploy + "/tools/lib/python", runtime + "/lib/python"])
+        bin_paths.extend([deploy + "/tools/bin", runtime + "/bin"])
+    python_paths.append(inherited_python)
+    bin_paths.append(inherited_bin)
+    expected = {
+        "ENV": environment,
+        "DEPLOY_ROOT": deploy,
+        "PYTHONPATH": os.pathsep.join(python_paths),
+        "PATH": os.pathsep.join(bin_paths),
+        "LOG_LEVEL": "DEBUG" if example == "dev" else "INFO",
+    }
+    if example == "project":
+        expected["PROJECT"] = "demo"
+    before_env, before_path = dict(os.environ), sys.path[:]
+    path_object = sys.path
+
+    def check(values: Dict[str, Any]) -> None:
+        """Validate expected resolved values independently of the implementation."""
+        for key, value in expected.items():
+            if values.get(key) != value:
+                raise ValueError("{}: expected {!r}, got {!r}".format(key, value, values.get(key)))
+
+    def cycle() -> float:
+        """Measure one requested operation, excluding validation and restoration setup."""
+        if operation == "cli":
+            command = (
+                "import sys; sys.path.insert(0, {!r}); "
+                "from envstack.cli import main; sys.exit(main())"
+            ).format(str(repo / "lib"))
+            start = time.perf_counter()
+            completed = subprocess.run(
+                [sys.executable, "-c", command] + names + ["-r"] + list(expected),
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            elapsed = time.perf_counter() - start
+            if completed.returncode:
+                raise ValueError("CLI failed: " + completed.stderr)
+            check(dict(line.split("=", 1) for line in completed.stdout.splitlines() if "=" in line))
+            return elapsed
+        if operation.endswith("resolve"):
+            start = time.perf_counter()
+            loaded = env.load_environ(names)
+            resolved = env.resolve_environ(loaded)
+            elapsed = time.perf_counter() - start
+            check(resolved)
+            if len(loaded.sources) != source_count:
+                raise ValueError("Unexpected example source count")
+            return elapsed
+        start = time.perf_counter()
+        env.init(*names)
+        elapsed = time.perf_counter() - start
+        check(os.environ)
+        expected_path = python_paths + [p for p in before_path if p not in python_paths]
+        if sys.path is not path_object or sys.path != expected_path:
+            raise ValueError("Incorrect example activation import paths")
+        start = time.perf_counter()
+        env.revert()
+        revert_elapsed = time.perf_counter() - start
+        if (
+            dict(os.environ) != before_env
+            or sys.path != before_path
+            or env.saved_environ is not None
+        ):
+            raise ValueError("Example restoration changed original state")
+        return revert_elapsed if operation == "revert" else elapsed
+
+    try:
+        if not operation.startswith("cold") and operation != "cli":
+            cycle()
+        count = 1 if operation.startswith("cold") or operation == "cli" else iterations
+        elapsed = sum(cycle() for _ in range(count))
+        return {"valid": True, "seconds_per_load": elapsed / count, "loads": count}
+    except (ValueError, KeyError, RecursionError) as error:
+        return {"valid": False, "error": str(error)}
+
+
 def worker(repo: Path, scenario: str, iterations: int) -> Dict[str, Any]:
     """Measure one scenario against an explicitly selected library in a fresh process."""
     sys.path.insert(0, str(repo / "lib"))
@@ -69,6 +281,8 @@ def worker(repo: Path, scenario: str, iterations: int) -> Dict[str, Any]:
         root = Path(directory)
         os.chdir(str(root))
         os.environ["ENVPATH"] = str(root)
+        if scenario in EXAMPLE_SCENARIOS:
+            return example_worker(repo, root, scenario, iterations)
 
         def write(name: str, values: Dict[str, str], includes: List[str]) -> None:
             """Write platform-independent YAML using JSON's YAML-compatible syntax."""
@@ -88,6 +302,8 @@ def worker(repo: Path, scenario: str, iterations: int) -> Dict[str, Any]:
         expected["BENCH_APP"] = "present"
         names = ["app"]
         source_count = 22
+        if scenario in ("cold_init", "warm_init", "revert"):
+            return activation_worker(root, scenario, iterations, expected)
         if scenario == "collision":
             shared = root / "shared"
             shared.mkdir()
@@ -194,14 +410,23 @@ def main() -> int:
         "results": {},
     }
     with tempfile.TemporaryDirectory(prefix="envstack-benchmark-baseline-") as directory:
-        baseline = Path(directory)
+        baseline = Path(directory) / "baseline"
+        candidate = Path(directory) / "candidate"
+        baseline.mkdir()
         export_baseline(baseline_sha, baseline)
+        # Keep import/filesystem costs comparable, including for CLI startup.
+        # Copy working-tree code but not bytecode from earlier local runs.
+        shutil.copytree(
+            str(ROOT / "lib"),
+            str(candidate / "lib"),
+            ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo"),
+        )
         for scenario in args.scenarios:
             samples = {"baseline": [], "candidate": []}
             for index in range(args.samples):
                 order = ("baseline", "candidate") if index % 2 == 0 else ("candidate", "baseline")
                 for label in order:
-                    repo = baseline if label == "baseline" else ROOT
+                    repo = baseline if label == "baseline" else candidate
                     samples[label].append(run_worker(repo, scenario, args.iterations))
             result = {}
             for label, runs in samples.items():
@@ -226,7 +451,9 @@ def main() -> int:
             " (working tree changes included)" if report["candidate_dirty"] else "",
         )
     )
-    print("Median milliseconds per load; process startup and correctness checks excluded.\n")
+    print(
+        "Median milliseconds per operation; startup included only for CLI scenarios; checks excluded.\n"
+    )
     print("| Scenario | Baseline | Candidate | Change |")
     print("| --- | ---: | ---: | ---: |")
     for scenario, result in report["results"].items():
