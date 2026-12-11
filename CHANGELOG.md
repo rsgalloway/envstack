@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- keep Python import paths available while `init()` and `revert()` update the environment, then replace managed paths in one step (#149).
+
 - rediscover includes through updated `ENVPATH` values between composed stacks, allowing new dev/project default layers while applying each resolved file only once.
 
 - distinguish direct filenames from ENVPATH namespaces when composing stacks, and load each resolved source file only once.
