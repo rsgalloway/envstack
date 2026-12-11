@@ -20,7 +20,15 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 ROOT = Path(__file__).resolve().parents[1]
-SCENARIOS = ("cold_shared", "warm_shared", "uncached_shared", "cold_deep", "warm_deep", "collision")
+SCENARIOS = (
+    "cold_shared",
+    "warm_shared",
+    "uncached_shared",
+    "cold_deep",
+    "warm_deep",
+    "collision",
+    "envpath",
+)
 
 
 def git(*args: str) -> str:
@@ -89,6 +97,19 @@ def worker(repo: Path, scenario: str, iterations: int) -> Dict[str, Any]:
             names = ["base.env", "app"]
             expected = {key: "present" for key in ("BENCH_BASE", "BENCH_SHARED", "BENCH_APP")}
             source_count = 3
+
+        if scenario == "envpath":
+            dev = root / "dev"
+            dev.mkdir()
+            write("default", {"FOO": "bar", "PROD_ONLY": "present"}, [])
+            write("switch", {"ENVPATH": str(dev) + ":${ENVPATH}"}, ["default"])
+            (dev / "default.env").write_text(json.dumps({"all": {"FOO": "baz"}}))
+            (dev / "app.env").write_text(json.dumps({"include": ["default"], "all": {}}))
+            # Remove the generic fixture's app so only dev supplies this stack.
+            (root / "app.env").unlink()
+            names = ["switch", "app"]
+            expected = {"FOO": "baz", "PROD_ONLY": "present"}
+            source_count = 4
 
         def check(loaded: Dict[str, Any]) -> None:
             """Reject incomplete discovery before accepting any timing sample."""

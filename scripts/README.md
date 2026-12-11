@@ -28,14 +28,16 @@ This measures library loading, not CLI startup or an installed package.
 - `cold_deep` and `warm_deep`: first and cached loads of a 20-layer include chain.
 - `collision`: correctness probe for a working-directory `base.env` followed by
   an application including the separate `base` namespace through `ENVPATH`.
+- `envpath`: correctness probe for a stack prepending a dev directory, followed
+  by an application that must discover the new dev default through its includes.
 
 Every load checks fixture values and source count. A correctness failure marks
 that revision/scenario `INVALID`, suppresses its timing comparison, and causes
 exit status 1. Timing deltas are informational and do not fail the run. The
-collision probe and repeated uncached discovery fail on master; both pass with
+collision, updated-ENVPATH, and repeated uncached discovery probes fail on master; all pass with
 this branch's fixes. These failures are reported rather than hidden by resetting
 internal state between calls. This harness is not a replacement for the broader
-correctness coverage in `tests/test_discovery.py`.
+correctness coverage in `tests/test_discovery.py` and `tests/test_envpath.py`.
 
 Select scenarios and adjust sampling when investigating a particular cost:
 

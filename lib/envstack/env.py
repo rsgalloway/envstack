@@ -408,30 +408,25 @@ def get_sources(
     scope: Optional[str] = None,
     ignore_missing: bool = config.IGNORE_MISSING,
     envpath: str = os.environ.get("ENVPATH", ""),
-    skip_stacks: Tuple[str, ...] = (),
 ) -> List[Source]:
     """
     Returns a list of Source objects for a given list of .env basenames.
 
-    Discovery state is local to this traversal. Callers composing multiple stacks
-    can supply already-loaded namespace names or resolved direct-file paths
-    through ``skip_stacks``; explicitly requested stacks are still searched.
-    This immutable context is part of the cache key, so cached results remain
-    specific to the current load. The returned list can be reordered or edited
-    without changing cached source ordering. Source objects themselves are shared.
+    Discovery state is local to this traversal and the search path is part of
+    the cache key. Every requested namespace and include is searched, even if
+    an earlier stack loaded that name through a different ENVPATH. The returned
+    list can be reordered or edited without changing cached source ordering;
+    Source objects themselves are shared.
 
     :param names: list of .env file names to search for.
     :param scope: filesystem path defining the scope to walk up to.
     :param ignore_missing: ignore missing .env files.
     :param envpath: colon-separated list of directories to search for .env files
-    :param skip_stacks: tuple of include names already loaded in the current environment.
     :raises TemplateNotFound: if a file is not found in ENVPATH or scope.
     :raises ValueError: if an include resolves to a file currently being loaded.
     :returns: list of Source objects for the given stack names.
     """
-    sources, _, _ = _get_sources(
-        *names, scope=scope, ignore_missing=ignore_missing, envpath=envpath, skip_stacks=skip_stacks
-    )
+    sources, _ = _get_sources(*names, scope=scope, ignore_missing=ignore_missing, envpath=envpath)
     return list(sources)
 
 
@@ -441,20 +436,16 @@ def _get_sources(
     scope: Optional[str] = None,
     ignore_missing: bool = config.IGNORE_MISSING,
     envpath: str = os.environ.get("ENVPATH", ""),
-    skip_stacks: Tuple[str, ...] = (),
-) -> Tuple[List[Source], Tuple[str, ...], Tuple[Path, ...]]:
-    """Return sources and the identifiers visited during include discovery.
+) -> Tuple[List[Source], Tuple[Path, ...]]:
+    """Return sources and resolved paths for one traversal's search directories.
 
-    Namespace identifiers omit the .env suffix; existing direct filenames use
-    their resolved absolute paths, including the suffix. Cache these identifiers
-    and the corresponding source paths so composed loads retain lookup semantics
-    and deduplicate files without repeating path resolution on cache hits.
+    Cache file identities alongside sources so composed environments can apply
+    each file once without suppressing namespace discovery after ENVPATH changes.
     """
     loaded_files: Set[Path] = set()
     sources: List[Source] = []
     source_paths: List[Path] = []
     active_files: Set[Path] = set()
-    seen_stacks = set(skip_stacks)
 
     scope = Path(scope or os.getcwd()).resolve()
 
@@ -500,20 +491,13 @@ def _get_sources(
         """Resolve each path once per traversal for cycle checks and deduplication."""
         return file_path.resolve()
 
-    def _load_file(file_basename: str, is_include: bool = False) -> None:
+    def _load_file(file_basename: str) -> None:
         """Append sources in include-first order, rejecting active include cycles.
 
-        Includes skip identifiers supplied by earlier stacks in this environment.
-        Within this traversal, resolved paths distinguish active files from files
-        already loaded, even when namespaces and direct filenames overlap.
+        Resolved paths distinguish active files from files already discovered in
+        this traversal. Earlier traversals never suppress include searches here.
         """
         is_direct = file_basename.endswith(".env") and os.path.exists(file_basename)
-        if is_direct:
-            stack_name = str(_resolve_path(Path(file_basename)))
-        else:
-            stack_name = file_basename[:-4] if file_basename.endswith(".env") else file_basename
-        if is_include and stack_name in skip_stacks:
-            return
 
         # Check if we're sourcing a file or a namespace.
         if is_direct:
@@ -534,7 +518,7 @@ def _get_sources(
 
             # Parse includes with traversal-local cycle detection and deduplication.
             for include_basename in source.includes():
-                _load_file(include_basename, is_include=True)
+                _load_file(include_basename)
 
             # add current file to the loaded list after processing includes
             loaded_files.add(resolved_path)
@@ -542,13 +526,11 @@ def _get_sources(
             source_paths.append(resolved_path)
             active_files.remove(resolved_path)
 
-        seen_stacks.add(stack_name)
-
     # process each stack in the list
     for name in names:
         _load_file(name)
 
-    return sources, tuple(sorted(seen_stacks)), tuple(source_paths)
+    return sources, tuple(source_paths)
 
 
 def expandvars(var: str, env: Env = None, recursive: bool = False):
@@ -926,16 +908,14 @@ def load_environ(
 
     # dedupe sources based on paths
     seen_paths: Set[Path] = set()
-    seen_stacks: Tuple[str, ...] = ()
 
     # get and load stack sources in order
     for stack_name in name:
-        sources, seen_stacks, source_paths = _get_sources(
+        sources, source_paths = _get_sources(
             stack_name,
             envpath=envpath,
             scope=scope,
             ignore_missing=ignore_missing,
-            skip_stacks=seen_stacks,
         )
         for source, source_path in zip(sources, source_paths):
             # Don't load the same resolved file more than once.
