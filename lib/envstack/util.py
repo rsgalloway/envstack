@@ -41,6 +41,7 @@ import sys
 import time
 from ast import literal_eval
 from collections import OrderedDict
+from typing import Iterable
 
 import yaml
 
@@ -353,6 +354,34 @@ def load_sys_path(var: str = "PYTHONPATH", pathsep: str = os.pathsep, reverse: b
     for path in get_paths_from_var(var, pathsep, reverse):
         if path and path not in sys.path:
             sys.path.insert(0, path)
+
+
+def replace_sys_path(
+    old_paths: Iterable[str], var: str = "PYTHONPATH", pathsep: str = os.pathsep
+) -> None:
+    """Publish updated import paths without mutating the previous sys.path list.
+
+    Nonempty paths from ``var`` come first in declared order, with duplicates
+    removed. Remaining sys.path entries retain their order, excluding paths
+    managed by the old or new variable value. The empty current-directory entry
+    is preserved, as are unrelated non-string entries.
+
+    Assigning a new list lets in-progress imports finish traversing the previous
+    list without entries shifting. Saved aliases retain that previous list;
+    callers should access ``sys.path`` directly to read or modify current paths.
+    This function does not synchronize concurrent environment activations or
+    other writers to sys.path.
+
+    :param old_paths: Paths from the variable before the environment changed.
+    :param var: Environment variable containing the new import paths.
+    :param pathsep: Separator used by the environment variable.
+    """
+    new_paths = list(dict.fromkeys(p for p in get_paths_from_var(var, pathsep, False) if p))
+    managed_paths = {p for p in old_paths if p} | set(new_paths)
+    replacement = new_paths + [
+        p for p in sys.path if not isinstance(p, str) or p not in managed_paths
+    ]
+    sys.path = replacement
 
 
 def safe_eval(value: str):

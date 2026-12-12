@@ -707,7 +707,7 @@ def save():
         return saved_environ
 
 
-def revert():
+def revert() -> None:
     """Reverts the environment to the last cached version. Updates sys.path
     using paths found in PYTHONPATH.
 
@@ -725,20 +725,20 @@ def revert():
     if saved_environ is None:
         return
 
-    # clear current sys.path values
-    util.clear_sys_path()
+    # keep import paths available while restoring the environment
+    old_paths = util.get_paths_from_var(reverse=False)
 
     # restore the original environment
     os.environ.clear()
     os.environ.update(saved_environ)
 
     # restore sys.path from PYTHONPATH
-    util.load_sys_path()
+    util.replace_sys_path(old_paths)
 
     saved_environ = None
 
 
-def init(*name, ignore_missing: bool = config.IGNORE_MISSING):
+def init(*name: str, ignore_missing: bool = config.IGNORE_MISSING) -> None:
     """Initializes the environment from a given stack namespace. Environments
     propogate downwards with subsequent calls to init().
 
@@ -766,8 +766,8 @@ def init(*name, ignore_missing: bool = config.IGNORE_MISSING):
     # save environment to restore later using envstack.revert()
     save()
 
-    # clear old sys.path values from PYTHONPATH
-    util.clear_sys_path()
+    # keep import paths available while loading and resolving the stack
+    old_paths = util.get_paths_from_var(reverse=False)
 
     # load the stack and update the environment
     env = resolve_environ(load_environ(name, ignore_missing=ignore_missing))
@@ -777,7 +777,7 @@ def init(*name, ignore_missing: bool = config.IGNORE_MISSING):
     os.environ.update(util.encode(env))
 
     # update sys.path from resolved PYTHONPATH
-    util.load_sys_path()
+    util.replace_sys_path(old_paths)
 
 
 def bake_environ(

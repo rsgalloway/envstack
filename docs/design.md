@@ -370,3 +370,23 @@ envstack exists to make hierarchical environment configuration:
 
 It embraces complexity where it exists, rather than hiding it behind
 implicit behavior.
+
+
+## Import paths during activation
+
+`init()` and `revert()` keep existing import paths available while updating the
+environment, then assign a new list to `sys.path`. An import already traversing
+the previous list can finish without path entries shifting underneath it. This
+also covers replacement triggered by an import-discovery hook and introduces no
+additional import or activation locks.
+
+This changes list identity. Code retaining `saved_path = sys.path` or using
+`from sys import path` retains the old list after activation. Read or modify
+`sys.path` directly to use the current paths. A copied snapshot such as
+`sys.path[:]` remains a snapshot, as before. An import already underway may
+finish using a path removed by activation; the new list governs subsequent
+path discovery.
+
+This is not a general thread-safety guarantee for process-global state.
+Concurrent `init()`/`revert()` calls and unrelated writes to `os.environ` or
+`sys.path` still require application-level coordination.

@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- keep Python import paths available while `init()` and `revert()` update the environment, then publish a new path list so in-progress imports retain an unchanged traversal (#149).
+
 - rediscover includes through updated `ENVPATH` values between composed stacks, allowing new dev/project default layers while applying each resolved file only once.
 
 - distinguish direct filenames from ENVPATH namespaces when composing stacks, and load each resolved source file only once.
@@ -24,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - inject reserved runtime metadata into loaded environments and subprocesses: `ENVSTACK_PLATFORM`, `ENVSTACK_ON_POSIX`, `ENVSTACK_OS_NAME`, and `ENVSTACK_PYVERSION` (#118).
 
 ### Changed
+
+- `init()` and `revert()` assign a new `sys.path` list. Saved aliases retain the previous list; use `sys.path` directly to access or change current import paths.
 
 - use `${ENVSTACK_PYVERSION}` in Python package examples so command substitution is no longer required.
 
