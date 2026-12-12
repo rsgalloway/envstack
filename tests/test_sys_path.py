@@ -194,3 +194,26 @@ def test_activation_during_path_traversal(
     assert shared in sys.path
     assert sys.path is not previous_path
     assert previous_path == previous_values
+
+
+@pytest.mark.parametrize("operation", ["init", "revert"])
+@pytest.mark.parametrize("entry", [[], {}, bytearray(b"path"), None, 149, Path("custom")])
+def test_preserve_non_string_entries(
+    operation: str, entry: object, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Activation retains unrelated non-string entries without hashing them."""
+    monkeypatch.setenv("PYTHONPATH", "old")
+    sys.path[:0] = ["old", entry]
+    before = sys.path[:]
+    previous = sys.path
+    if operation == "init":
+        monkeypatch.setattr(
+            env, "load_environ", lambda *args, **kwargs: env.Env({"PYTHONPATH": "new"})
+        )
+    else:
+        env.saved_environ = dict(os.environ, PYTHONPATH="new")
+    getattr(env, operation)()
+    assert os.environ["PYTHONPATH"] == "new"
+    assert sys.path == ["new"] + before[1:]
+    assert sys.path[1] is entry
+    assert previous == before

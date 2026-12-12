@@ -364,7 +364,7 @@ def replace_sys_path(
     Nonempty paths from ``var`` come first in declared order, with duplicates
     removed. Remaining sys.path entries retain their order, excluding paths
     managed by the old or new variable value. The empty current-directory entry
-    is preserved.
+    is preserved, as are unrelated non-string entries.
 
     Assigning a new list lets in-progress imports finish traversing the previous
     list without entries shifting. Saved aliases retain that previous list;
@@ -378,7 +378,9 @@ def replace_sys_path(
     """
     new_paths = list(dict.fromkeys(p for p in get_paths_from_var(var, pathsep, False) if p))
     managed_paths = {p for p in old_paths if p} | set(new_paths)
-    replacement = new_paths + [p for p in sys.path if p not in managed_paths]
+    replacement = new_paths + [
+        p for p in sys.path if not isinstance(p, str) or p not in managed_paths
+    ]
     sys.path = replacement
 
 
