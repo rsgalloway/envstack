@@ -82,7 +82,6 @@ def activation_worker(
     old_paths, new_paths = paths[:20], paths[10:]
     os.environ["PYTHONPATH"] = os.pathsep.join(old_paths)
     sys.path[:0] = old_paths
-    original_path = sys.path
     before_path = sys.path[:]
     before_environ = dict(os.environ)
     app = root / "app.env"
@@ -97,14 +96,14 @@ def activation_worker(
             raise ValueError("Activation lost fixture values")
         if os.environ.get("PYTHONPATH") != os.pathsep.join(new_paths):
             raise ValueError("Activation produced an incorrect PYTHONPATH")
-        if sys.path is not original_path or sys.path != activated_path:
+        if sys.path != activated_path:
             raise ValueError("Activation produced incorrect import paths")
 
     def check_restored() -> None:
         """Ensure each cycle restores both the environment and the import paths."""
         if dict(os.environ) != before_environ or env.saved_environ is not None:
             raise ValueError("Revert did not restore the original environment")
-        if sys.path is not original_path or sys.path != before_path:
+        if sys.path != before_path:
             raise ValueError("Revert did not restore the original import paths")
 
     try:
@@ -206,7 +205,6 @@ def example_worker(repo: Path, root: Path, scenario: str, iterations: int) -> Di
     if example == "project":
         expected["PROJECT"] = "demo"
     before_env, before_path = dict(os.environ), sys.path[:]
-    path_object = sys.path
 
     def check(values: Dict[str, Any]) -> None:
         """Validate expected resolved values independently of the implementation."""
@@ -247,7 +245,7 @@ def example_worker(repo: Path, root: Path, scenario: str, iterations: int) -> Di
         elapsed = time.perf_counter() - start
         check(os.environ)
         expected_path = python_paths + [p for p in before_path if p not in python_paths]
-        if sys.path is not path_object or sys.path != expected_path:
+        if sys.path != expected_path:
             raise ValueError("Incorrect example activation import paths")
         start = time.perf_counter()
         env.revert()

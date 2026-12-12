@@ -47,7 +47,7 @@ Each prefix has six operation suffixes:
   startup or launching an external tool.
 
 Library scenarios exclude process startup. Activation checks validate resolved
-values, exact path precedence, `sys.path` identity, and restoration of the original
+values, exact path precedence and restoration of the original
 process environment and import paths. CLI checks validate resolved output.
 Each activation is paired with a revert so repeated samples do not accumulate
 paths or variables.
@@ -69,7 +69,7 @@ paths or variables.
 
 Synthetic activation scenarios use 20 old and 20 new `PYTHONPATH` entries, with
 ten shared entries. They check fixture values, exact import-path ordering,
-list identity, and restoration of the original environment. Discovery scenarios
+and restoration of the original environment. Discovery scenarios
 check fixture values and source count.
 
 ## Sampling and interpretation

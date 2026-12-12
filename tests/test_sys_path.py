@@ -17,6 +17,7 @@ from envstack import env, util
 def restore_process_state() -> Iterator[None]:
     """Restore process globals even when activation or an assertion fails."""
     environ = dict(os.environ)
+    path_object = sys.path
     path = sys.path[:]
     saved = env.saved_environ
     env.saved_environ = None
@@ -25,6 +26,7 @@ def restore_process_state() -> Iterator[None]:
     finally:
         os.environ.clear()
         os.environ.update(environ)
+        sys.path = path_object
         sys.path[:] = path
         env.saved_environ = saved
         sys.modules.pop("envstack_import_probe", None)
@@ -76,7 +78,7 @@ def test_import_during_environment_update(
         finally:
             release.set()
             future.result(timeout=10)
-    assert sys.path is original_path
+    assert sys.path is not original_path
     assert sys.path.count(path) == 1
 
 
@@ -109,7 +111,8 @@ def test_replace_sys_path(value: str, expected: list, monkeypatch: pytest.Monkey
     sys.path[:] = ["", "old", "stdlib", "old", "custom", "shared"]
     original = sys.path
     util.replace_sys_path(["old", ""], var="TEST_PATH", pathsep=";")
-    assert sys.path is original
+    assert sys.path is not original
+    assert original == ["", "old", "stdlib", "old", "custom", "shared"]
     assert sys.path == expected
 
 
@@ -137,3 +140,57 @@ def test_revert_without_saved_environment() -> None:
     before = sys.path[:]
     env.revert()
     assert sys.path == before
+
+
+@pytest.mark.parametrize("operation", ["init", "revert"])
+@pytest.mark.parametrize("mode", ["concurrent", "reentrant"])
+def test_activation_during_path_traversal(
+    operation: str, mode: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An importer retains its path snapshot when activation removes an earlier entry."""
+    old, shared = str(tmp_path / "old"), str(tmp_path / "shared")
+    Path(shared).mkdir()
+    (Path(shared) / "envstack_import_probe.py").write_text("VALUE = 149\n")
+    sys.path[:0] = [old, shared]
+    previous_path = sys.path
+    previous_values = sys.path[:]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([old, shared]))
+    if operation == "init":
+        monkeypatch.setattr(
+            env, "load_environ", lambda *args, **kwargs: env.Env({"PYTHONPATH": shared})
+        )
+    else:
+        env.saved_environ = dict(os.environ, PYTHONPATH=shared)
+    activate = getattr(env, operation)
+    entered, release = Event(), Event()
+
+    class Finder:
+        """Pause discovery after the iterator has consumed the entry being removed."""
+
+        def find_spec(self, fullname: str, target=None) -> None:
+            if fullname == "envstack_import_probe":
+                if mode == "reentrant":
+                    activate()
+                else:
+                    entered.set()
+                    if not release.wait(10):
+                        raise RuntimeError("Timed out waiting for activation")
+            return None
+
+    monkeypatch.setitem(sys.path_importer_cache, old, Finder())
+    if mode == "reentrant":
+        module = importlib.import_module("envstack_import_probe")
+    else:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(importlib.import_module, "envstack_import_probe")
+            try:
+                assert entered.wait(10), "Import never reached the first path entry"
+                activate()
+            finally:
+                release.set()
+            module = future.result(timeout=10)
+    assert module.VALUE == 149
+    assert old not in sys.path
+    assert shared in sys.path
+    assert sys.path is not previous_path
+    assert previous_path == previous_values
