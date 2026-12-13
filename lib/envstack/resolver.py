@@ -33,12 +33,88 @@
 
 import os
 import re
+from typing import Callable, Iterator, Match
 
 from envstack import config, util
 from envstack.node import AESGCMNode, Base64Node, EncryptedNode, FernetNode
 
-# regular expression pattern for bash-like variable expansion
-variable_pattern = re.compile(r"\$\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([-=?])((?:\$\{[^}]+\}|[^}])*))?\}")
+# Match common expressions directly; deeper arguments use balanced scanning.
+_FAST_BRACE_DEPTH = 3
+_brace_content = r"[^{}]*"
+for _ in range(_FAST_BRACE_DEPTH):
+    _brace_content = r"(?:[^{}]|\{" + _brace_content + r"\})*"
+variable_pattern = re.compile(
+    r"\$\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([-=?])(" + _brace_content + r"))?\}"
+)
+
+_complex_variable = re.compile(r"\$\{[^{}]*\{")
+_variable_start = re.compile(r"\$\{([a-zA-Z_][a-zA-Z0-9_]*):([-=?])")
+_argument_pattern = re.compile(r"\$\{([a-zA-Z_][a-zA-Z0-9_]*)(?::([-=?])(.*))?\}", re.DOTALL)
+
+
+def _supported_expansions(expression: str) -> Iterator[Match[str]]:
+    """Yield complete expansions in outer-first order, balancing deeper arguments.
+
+    Build brace boundaries only when a valid expansion exceeds the regex fast
+    path. Malformed outer text still allows complete inner references to expand.
+    """
+    position = 0
+    brace_ends = None
+    while True:
+        start = expression.find("${", position)
+        if start < 0:
+            return
+        match = variable_pattern.match(expression, start)
+        if match is not None:
+            yield match
+            position = match.end()
+            continue
+        if _variable_start.match(expression, start) is None:
+            position = start + 2
+            continue
+        if brace_ends is None:
+            brace_ends = {}
+            openings = []
+            for index, char in enumerate(expression):
+                if char == "{":
+                    openings.append(index)
+                elif char == "}" and openings:
+                    brace_ends[openings.pop()] = index
+        end = brace_ends.get(start + 1)
+        if end is not None:
+            yield _argument_pattern.match(expression, start, end + 1)
+            position = end + 1
+        else:
+            position = start + 2
+
+
+def _has_expansion(value: str) -> bool:
+    """Check for an expansion that can be evaluated without entering a skipped default."""
+    if not isinstance(value, str) or "${" not in value:
+        return False
+    return (
+        variable_pattern.search(value) is not None
+        or next(_supported_expansions(value), None) is not None
+    )
+
+
+def _substitute_expansions(expression: str, substitute: Callable[[Match[str]], str]) -> str:
+    """Expand complete arguments without evaluating defaults of a set outer value."""
+    if isinstance(expression, str) and "${" not in expression:
+        return expression
+    if (
+        not isinstance(expression, str)
+        or expression.count("{") <= _FAST_BRACE_DEPTH + 1
+        or not _complex_variable.search(expression)
+    ):
+        return variable_pattern.sub(substitute, expression)
+    parts = []
+    position = 0
+    for match in _supported_expansions(expression):
+        parts.extend((expression[position : match.start()], substitute(match)))
+        position = match.end()
+    parts.append(expression[position:])
+    return "".join(parts)
 
 
 def evaluate_modifiers(
@@ -70,19 +146,12 @@ def evaluate_modifiers(
         resolving = set()
 
     def sanitize_value(value):
-        """Normalize path lists and remove unmatched trailing expansion braces."""
-        if isinstance(value, str) and value.endswith("}") and not value.startswith("${"):
-            # trim a dangling '}' when there's no matching '{'
-            if value.count("{") == 0 and value.count("}") == 1:
-                return value.rstrip("}")
-            return value
-        elif isinstance(value, str) and util.detect_path(value):
+        """Normalize path lists without altering literal brace characters."""
+        if isinstance(value, str) and util.detect_path(value):
             return util.dedupe_paths(value, platform=platform)
         return value
 
-    def is_template(s: str) -> bool:
-        """Return whether a string contains a supported variable expansion."""
-        return isinstance(s, str) and bool(variable_pattern.search(s))
+    is_template = _has_expansion
 
     def non_empty(s: str) -> bool:
         """Return whether the value is a string with at least one character."""
@@ -168,7 +237,7 @@ def evaluate_modifiers(
                 # resolve if it contains vars
                 return (
                     evaluate_modifiers(current, environ, parent, resolving, reference, platform)
-                    if variable_pattern.search(current)
+                    if _has_expansion(current)
                     else current
                 )
 
@@ -188,7 +257,7 @@ def evaluate_modifiers(
             # simple ${VAR}
             else:
                 value = current or override or ""
-                if variable_pattern.search(value):
+                if _has_expansion(value):
                     value = evaluate_modifiers(
                         value, environ, parent, resolving, reference, platform
                     )
@@ -201,9 +270,9 @@ def evaluate_modifiers(
         if isinstance(expression, (int, float, bool)):
             expression = str(expression)
 
-        result = variable_pattern.sub(substitute_variable, expression)
+        result = _substitute_expansions(expression, substitute_variable)
 
-        if variable_pattern.search(result):
+        if _has_expansion(result):
             result = evaluate_modifiers(result, environ, parent, resolving, reference, platform)
 
     except RecursionError:

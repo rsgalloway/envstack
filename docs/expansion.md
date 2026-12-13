@@ -32,6 +32,31 @@ expressions to behave like a shell.
 These rules apply both in stack files and when resolving values through the
 Python API.
 
+## Literal braces in expansion arguments
+
+Balanced literal braces are preserved inside defaults and error messages:
+
+```yaml
+ROOT: /mnt/projects
+SHOW_ROOT: ${SHOW_ROOT:=${ROOT}/{show}}
+```
+
+When `SHOW_ROOT` is unset, this resolves to `/mnt/projects/{show}`. The `{show}`
+token remains literal for downstream tools. If `SHOW_ROOT` already has a value,
+the complete default is skipped without leaving an extra closing brace. Loading
+and resolving the stack again with that inherited value does not append braces.
+
+Arguments can combine nested expansions and literal braces, for example
+`${OUTPUT:-${ROOT}/{show}/${SUBDIR:-{shot}}}`. Literal braces can themselves be
+nested, as in `${FORMAT:-{{token}}}`. Nested arguments are matched as a whole,
+so a set outer variable skips its entire default, including any inner errors or
+assignments.
+
+Braces outside an expansion are also preserved: `${NAME:-default}/{token}`
+resolves to `default/{token}` when `NAME` is unset. Only braces belonging to a
+complete supported expansion are removed; literal trailing `}` characters are
+not trimmed.
+
 ## Simple substitution
 
 Direct references use the final stack definition. A missing variable can fall

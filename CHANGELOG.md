@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- preserve literal brace tokens and nested defaults inside variable expansion arguments, without leaving or accumulating closing braces (#150).
+
 - keep Python import paths available while `init()` and `revert()` update the environment, then publish a new path list so in-progress imports retain an unchanged traversal (#149).
 
 - rediscover includes through updated `ENVPATH` values between composed stacks, allowing new dev/project default layers while applying each resolved file only once.
