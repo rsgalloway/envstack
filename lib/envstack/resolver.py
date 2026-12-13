@@ -33,7 +33,7 @@
 
 import os
 import re
-from typing import Callable, Iterator, Match
+from typing import Any, Callable, Iterator, Match
 
 from envstack import config, util
 from envstack.node import AESGCMNode, Base64Node, EncryptedNode, FernetNode
@@ -117,6 +117,16 @@ def _substitute_expansions(expression: str, substitute: Callable[[Match[str]], s
     return "".join(parts)
 
 
+def _finalize_value(value: Any, platform: str) -> Any:
+    """Normalize paths and apply optional command substitution after expansion."""
+    if isinstance(value, str):
+        if util.detect_path(value):
+            value = util.dedupe_paths(value, platform=platform)
+        if config.ALLOW_COMMANDS:
+            value = util.evaluate_command(value)
+    return value
+
+
 def evaluate_modifiers(
     expression: str,
     environ: dict = os.environ,
@@ -142,14 +152,12 @@ def evaluate_modifiers(
     :returns: The evaluated string with variables substituted.
     :raises ValueError: If a variable is not set and a message is provided.
     """
+    # Literal values need normalization, but no expansion callbacks or cycle state.
+    if isinstance(expression, str) and "${" not in expression:
+        return _finalize_value(expression, platform)
+
     if resolving is None:
         resolving = set()
-
-    def sanitize_value(value):
-        """Normalize path lists without altering literal brace characters."""
-        if isinstance(value, str) and util.detect_path(value):
-            return util.dedupe_paths(value, platform=platform)
-        return value
 
     is_template = _has_expansion
 
@@ -302,13 +310,7 @@ def evaluate_modifiers(
         else:
             result = expression
 
-    resolved_value = sanitize_value(result)
-
-    # command substitution
-    if config.ALLOW_COMMANDS and isinstance(resolved_value, str):
-        resolved_value = util.evaluate_command(resolved_value)
-
-    return resolved_value
+    return _finalize_value(result, platform)
 
 
 def resolve_environment(env):

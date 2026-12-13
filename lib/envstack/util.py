@@ -57,6 +57,10 @@ null = ""
 # regular expression pattern for matching windows drive letters
 drive_letter_pattern = re.compile(r"(?P<sep>[:;])?(?P<drive>[A-Z]:[/\\])")
 
+# path detection patterns, reused for every resolved value
+_url_scheme_pattern = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+_windows_drive_pattern = re.compile(r"^[a-zA-Z]:")
+
 # regular expression pattern for command substitution
 cmdsub_pattern = re.compile(r"^\s*\$\((?P<cmd>.*)\)\s*$", re.DOTALL)
 
@@ -223,11 +227,11 @@ def detect_path(s: str):
         return False
 
     # exclude URL-like strings (scheme://...)
-    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", s):
+    if _url_scheme_pattern.match(s):
         return False
 
     # windows: drive-letter (absolute or relative) or UNC path
-    if re.match(r"^[a-zA-Z]:", s) or s.startswith(r"\\\\"):
+    if _windows_drive_pattern.match(s) or s.startswith(r"\\\\"):
         return True
 
     # posix: absolute path starting with "/"

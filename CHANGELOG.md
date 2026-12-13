@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- reduce environment resolution overhead by bypassing expansion setup for literal values and reusing path-detection patterns.
+
 - `init()` and `revert()` assign a new `sys.path` list. Saved aliases retain the previous list; use `sys.path` directly to access or change current import paths.
 
 - use `${ENVSTACK_PYVERSION}` in Python package examples so command substitution is no longer required.

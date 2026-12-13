@@ -463,3 +463,37 @@ def test_self_assignment_is_available_within_its_definition(monkeypatch):
     monkeypatch.delenv("A", raising=False)
     resolved = resolve_environ({"A": "${A:=hello}|${A}", "B": "${A}"})
     assert resolved["A"] == resolved["B"] == "hello|hello"
+
+
+@pytest.mark.parametrize(
+    "value,platform,expected",
+    [
+        ("/a:/b:/a", "linux", "/a:/b"),
+        ("C:/a;D:/b;C:/a", "windows", "C:/a;D:/b"),
+        ("https://example.com/a:a", "linux", "https://example.com/a:a"),
+        ("literal}", "linux", "literal}"),
+    ],
+)
+def test_literal_value_normalization(value, platform, expected, monkeypatch) -> None:
+    """Literal and expanded values receive the same platform-aware normalization."""
+    monkeypatch.setattr("envstack.config.ALLOW_COMMANDS", False)
+    assert evaluate_modifiers(value, {}, platform=platform) == expected
+    assert evaluate_modifiers("${VALUE}", {"VALUE": value}, platform=platform) == expected
+
+
+@pytest.mark.parametrize("allow_commands", [False, True])
+def test_literal_command_handling(allow_commands, monkeypatch) -> None:
+    """Bypassing variable parsing still honors command substitution exactly once."""
+    from envstack import wrapper
+
+    calls = []
+
+    def capture(command: str) -> tuple:
+        calls.append(command)
+        return (0, "result\n", "")
+
+    monkeypatch.setattr("envstack.config.ALLOW_COMMANDS", allow_commands)
+    monkeypatch.setattr(wrapper, "capture_output", capture)
+    expression = "$(example)"
+    assert evaluate_modifiers(expression, {}) == ("result" if allow_commands else expression)
+    assert calls == (["example"] if allow_commands else [])
