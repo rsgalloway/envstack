@@ -350,6 +350,35 @@ class TestSafeEval(unittest.TestCase):
         result = safe_eval(value)
         self.assertEqual(result, "invalid")
 
+    def test_safe_eval_wrapper_decoding(self):
+        """Malformed wrapper quotes still fall back to decoded list/dict literals."""
+        cases = [
+            ("'['a', 'b']'", ["a", "b"]),
+            ("'{'key': 'value'}'", {"key": "value"}),
+            ("'['broken]'", "'['broken]'"),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(safe_eval(value), expected)
+
+    def test_safe_eval_plain_values(self):
+        """Paths and ordinary strings remain strings; valid literals retain their types."""
+        cases = [
+            ("/prod/tools/lib/python", "/prod/tools/lib/python"),
+            ("/prod/{show}/lib/python", "/prod/{show}/lib/python"),
+            ("https://example.com", "https://example.com"),
+            ("None", None),
+            ("False", False),
+            ("(1, 2)", (1, 2)),
+            (123, 123),
+            (["a"], ["a"]),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                actual = safe_eval(value)
+                self.assertEqual(actual, expected)
+                self.assertIs(type(actual), type(expected))
+
 
 class TestPartitionPlatformData(unittest.TestCase):
     """Tests for partition_platform_data function."""
@@ -488,3 +517,11 @@ class TestEvaluateCommand(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_absolute_path_detection_preserves_exclusions() -> None:
+    """The absolute-path shortcut must follow template exclusions and whitespace trimming."""
+    for value in ("/usr/bin", " //server/share ", "/tmp/http://file"):
+        assert detect_path(value)
+    for value in (" /prod/{show} ", "${ROOT}/lib", "{ROOT}/lib", "https://host/path"):
+        assert not detect_path(value)
