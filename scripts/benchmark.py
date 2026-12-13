@@ -7,7 +7,9 @@ and validation are untimed. Correctness failures are reported without timing com
 """
 
 import argparse
+import gc
 import json
+import math
 import os
 import platform
 import shutil
@@ -18,7 +20,7 @@ import tarfile
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLE_SCENARIOS = tuple(
@@ -113,6 +115,7 @@ def activation_worker(
             env.revert()
             check_restored()
         count = 1 if scenario == "cold_init" else iterations
+        gc.collect()  # Exclude garbage left by fixture setup and warmup.
         elapsed = 0.0
         for _ in range(count):
             start = time.perf_counter()
@@ -262,6 +265,7 @@ def example_worker(repo: Path, root: Path, scenario: str, iterations: int) -> Di
         if not operation.startswith("cold") and operation != "cli":
             cycle()
         count = 1 if operation.startswith("cold") or operation == "cli" else iterations
+        gc.collect()  # Keep collection during measured operations enabled.
         elapsed = sum(cycle() for _ in range(count))
         return {"valid": True, "seconds_per_load": elapsed / count, "loads": count}
     except (ValueError, KeyError, RecursionError) as error:
@@ -337,6 +341,7 @@ def worker(repo: Path, scenario: str, iterations: int) -> Dict[str, Any]:
             if scenario.startswith("warm"):
                 check(env.load_environ(names))
             count = iterations if scenario.startswith(("warm", "uncached")) else 1
+            gc.collect()  # Start both revisions with fixture garbage collected.
             elapsed = 0.0
             for _ in range(count):
                 start = time.perf_counter()
@@ -378,6 +383,85 @@ def positive(value: str) -> int:
     return number
 
 
+def nonnegative(value: str) -> float:
+    """Accept finite, nonnegative regression thresholds."""
+    number = float(value)
+    if not math.isfinite(number) or number < 0:
+        raise argparse.ArgumentTypeError("must be finite and nonnegative")
+    return number
+
+
+def probability(value: str) -> float:
+    """Accept a finite significance level strictly between zero and one."""
+    number = nonnegative(value)
+    if not 0 < number < 1:
+        raise argparse.ArgumentTypeError("must be between zero and one")
+    return number
+
+
+def regression_evidence(result: Dict[str, Any], percent: float, seconds: float) -> Dict[str, Any]:
+    """Test whether paired slowdowns consistently exceed both practical limits.
+
+    Use an exact one-sided sign test on candidate-minus-baseline differences
+    after subtracting the larger practical limit for each pair. Ties are omitted.
+    Worker averages are the observations; iterations are not independent samples.
+    """
+    baseline = result["baseline"]["runs"]
+    candidate = result["candidate"]["runs"]
+    if len(baseline) != len(candidate) or not baseline:
+        raise ValueError("Regression evidence requires nonempty paired samples")
+    positive = negative = 0
+    for before, after in zip(baseline, candidate):
+        old = before["seconds_per_load"]
+        delta = after["seconds_per_load"] - old
+        limit = max(seconds, old * percent / 100)
+        positive += delta > limit
+        negative += delta < limit
+    count = positive + negative
+    # P(Binomial(count, 0.5) >= positive), using integer coefficients.
+    coefficient = 1
+    tail = 0
+    for index in range(count + 1):
+        if index >= positive:
+            tail += coefficient
+        coefficient = coefficient * (count - index) // (index + 1)
+    return {
+        "pairs": len(baseline),
+        "non_ties": count,
+        "exceedances": positive,
+        "p_value": tail / (2**count),
+    }
+
+
+def regression_failures(
+    results: Dict[str, Any],
+    threshold_pct: Optional[float],
+    threshold_seconds: float,
+    alpha: Optional[float] = None,
+) -> List[str]:
+    """Return valid scenarios exceeding both percentage and absolute thresholds.
+
+    Correctness failures are handled separately and never qualify as valid
+    performance comparisons. With no percentage threshold, timings are reports
+    only. Equality to either threshold does not fail, matching pyseq's guard.
+    When alpha is provided, also require paired evidence with a Bonferroni
+    correction across all requested scenarios.
+    """
+    if threshold_pct is None:
+        return []
+    failures = []
+    for name, result in results.items():
+        if not all(result[label]["valid"] for label in ("baseline", "candidate")):
+            continue
+        delta = result["candidate"]["median_seconds"] - result["baseline"]["median_seconds"]
+        if result["delta_percent"] > threshold_pct and delta > threshold_seconds:
+            if alpha is None or regression_evidence(result, threshold_pct, threshold_seconds)[
+                "p_value"
+            ] <= alpha / len(results):
+                failures.append(name)
+    return failures
+
+
 def main() -> int:
     """Compare alternating baseline/candidate samples and emit Markdown and optional JSON."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -386,9 +470,34 @@ def main() -> int:
     parser.add_argument("--scenarios", nargs="+", choices=SCENARIOS, default=SCENARIOS)
     parser.add_argument("--iterations", type=positive, default=100)
     parser.add_argument("--json", type=Path, help="optional machine-readable report path")
+    parser.add_argument(
+        "--fail-on-regression-pct",
+        type=nonnegative,
+        help="fail if a scenario exceeds this percentage AND the absolute threshold",
+    )
+    parser.add_argument(
+        "--fail-on-regression-s",
+        type=nonnegative,
+        default=0.0,
+        help="minimum absolute slowdown in seconds (requires --fail-on-regression-pct)",
+    )
+    parser.add_argument(
+        "--regression-alpha",
+        type=probability,
+        help="require paired sign-test evidence with this family-wise significance level",
+    )
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--scenario", choices=SCENARIOS, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.fail_on_regression_s and args.fail_on_regression_pct is None:
+        parser.error("--fail-on-regression-s requires --fail-on-regression-pct")
+    if args.regression_alpha is not None:
+        if args.fail_on_regression_pct is None:
+            parser.error("--regression-alpha requires --fail-on-regression-pct")
+        if 2 ** (-args.samples) > args.regression_alpha / len(args.scenarios):
+            parser.error(
+                "too few samples to detect a regression at the requested significance level"
+            )
     if args.worker:
         if not args.scenario:
             parser.error("--worker requires --scenario")
@@ -438,8 +547,34 @@ def main() -> int:
                 old = result["baseline"]["median_seconds"]
                 new = result["candidate"]["median_seconds"]
                 result["delta_percent"] = (new / old - 1) * 100
+                if args.regression_alpha is not None:
+                    result["regression_evidence"] = regression_evidence(
+                        result, args.fail_on_regression_pct, args.fail_on_regression_s
+                    )
             report["results"][scenario] = result
 
+    failures = regression_failures(
+        report["results"],
+        args.fail_on_regression_pct,
+        args.fail_on_regression_s,
+        args.regression_alpha,
+    )
+    threshold_crossings = regression_failures(
+        report["results"], args.fail_on_regression_pct, args.fail_on_regression_s
+    )
+    unconfirmed = [name for name in threshold_crossings if name not in failures]
+    report["regression_guard"] = {
+        "threshold_percent": args.fail_on_regression_pct,
+        "threshold_seconds": args.fail_on_regression_s,
+        "failed_scenarios": failures,
+        "unconfirmed_scenarios": unconfirmed,
+        "family_alpha": args.regression_alpha,
+        "per_scenario_alpha": (
+            args.regression_alpha / len(report["results"])
+            if args.regression_alpha is not None
+            else None
+        ),
+    }
     if args.json:
         args.json.write_text(json.dumps(report, indent=2) + "\n")
     print(
@@ -469,9 +604,39 @@ def main() -> int:
         for label in ("baseline", "candidate"):
             for error in result[label]["errors"]:
                 print("\n{} / {}: {}".format(scenario, label, error))
-    print("\nTiming changes are informational; correctness failures exit nonzero.")
+    if args.fail_on_regression_pct is None:
+        print("\nTiming changes are informational; correctness failures exit nonzero.")
+    else:
+        print(
+            "\nRegression guard: fail above +{:g}% AND +{:g} ms per operation.".format(
+                args.fail_on_regression_pct, args.fail_on_regression_s * 1000
+            )
+        )
+        if args.regression_alpha is not None:
+            print(
+                "Paired evidence: one-sided sign test, family alpha {:g}, "
+                "Bonferroni across {} scenarios.".format(
+                    args.regression_alpha, len(report["results"])
+                )
+            )
+            print("| Scenario | Pairs above limits | Non-tied pairs | p-value |")
+            print("| --- | ---: | ---: | ---: |")
+            for name, row in report["results"].items():
+                if "regression_evidence" in row:
+                    evidence = row["regression_evidence"]
+                    print(
+                        "| {} | {} | {} | {:.6g} |".format(
+                            name, evidence["exceedances"], evidence["non_ties"], evidence["p_value"]
+                        )
+                    )
+            print(
+                "Threshold crossings without sufficient evidence: "
+                + (", ".join(unconfirmed) if unconfirmed else "none")
+            )
+        print("Failed scenarios: " + (", ".join(failures) if failures else "none"))
     return int(
-        any(
+        bool(failures)
+        or any(
             not row[label]["valid"]
             for row in report["results"].values()
             for label in ("baseline", "candidate")
