@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- reject invalid YAML instead of using an empty or partial stack; report configuration errors on stderr and exit nonzero before activation, export, baking, or command execution (#134).
+
 - preserve literal brace tokens and nested defaults inside variable expansion arguments, without leaving or accumulating closing braces (#150).
 
 - keep Python import paths available while `init()` and `revert()` update the environment, then publish a new path list so in-progress imports retain an unchanged traversal (#149).

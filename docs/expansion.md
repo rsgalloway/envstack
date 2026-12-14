@@ -363,3 +363,16 @@ YAML `null` is distinct from `""`; it is not an instruction to unset a variable.
   defaults and derived paths
 - [Python API](api.md): loading and resolving environments programmatically
 - [FAQ](faq.md): operational tradeoffs and common envstack questions
+
+## Invalid configuration
+
+Malformed YAML or a document whose root is not a mapping stops stack loading,
+including when the error is in an included file. Empty or comment-only files
+are invalid; use `{}` for an intentionally empty mapping.
+
+The Python API raises `envstack.exceptions.InvalidSyntax` with the filename and,
+when available, the line and column. Source context is printed to stderr.
+Unreadable files raise `envstack.exceptions.InvalidSource`. The CLI reports
+these errors on stderr and exits nonzero without exporting or baking a partial
+stack or launching the requested command. `init()` leaves `os.environ` and
+`sys.path` unchanged when YAML loading fails.
