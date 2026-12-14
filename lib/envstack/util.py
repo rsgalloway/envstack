@@ -57,6 +57,10 @@ null = ""
 # regular expression pattern for matching windows drive letters
 drive_letter_pattern = re.compile(r"(?P<sep>[:;])?(?P<drive>[A-Z]:[/\\])")
 
+# path detection patterns, reused for every resolved value
+_url_scheme_pattern = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*://")
+_windows_drive_pattern = re.compile(r"^[a-zA-Z]:")
+
 # regular expression pattern for command substitution
 cmdsub_pattern = re.compile(r"^\s*\$\((?P<cmd>.*)\)\s*$", re.DOTALL)
 
@@ -198,7 +202,7 @@ def dedupe_paths(path_str: str, platform: str = config.PLATFORM):
     return joiner.join(deduped)
 
 
-def detect_path(s: str):
+def detect_path(s: str) -> bool:
     """
     Returns True if the given string looks like a filesystem path,
     and False if it appears to be a URL or not a path.
@@ -222,16 +226,16 @@ def detect_path(s: str):
     if s.startswith("$") or s.startswith("{") or s.endswith("}"):
         return False
 
+    # Absolute POSIX paths cannot start with a URL scheme or drive letter.
+    if s.startswith("/"):
+        return True
+
     # exclude URL-like strings (scheme://...)
-    if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://", s):
+    if _url_scheme_pattern.match(s):
         return False
 
     # windows: drive-letter (absolute or relative) or UNC path
-    if re.match(r"^[a-zA-Z]:", s) or s.startswith(r"\\\\"):
-        return True
-
-    # posix: absolute path starting with "/"
-    if s.startswith("/"):
+    if _windows_drive_pattern.match(s) or s.startswith(r"\\\\"):
         return True
 
     # check for delimiter-separated paths
@@ -404,7 +408,12 @@ def safe_eval(value: str):
             return eval_func(value)
         except Exception:
             try:
-                return eval_func(decode_value(value))
+                decoded = decode_value(value)
+                # Decoding ordinary paths and strings is a no-op; parsing the
+                # same invalid literal again cannot change the result.
+                if decoded == value:
+                    return value
+                return eval_func(decoded)
             except Exception:
                 return value
 
