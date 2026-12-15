@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- preserve URLs and embedded delimiters in `--set` values, skip blank/comment/non-assignment stdin lines, and report invalid assignment names without a traceback (#133).
+
 - reject invalid YAML instead of using an empty or partial stack; report configuration errors on stderr and exit nonzero before activation, export, baking, or command execution (#134).
 
 - preserve literal brace tokens and nested defaults inside variable expansion arguments, without leaving or accumulating closing braces (#150).
