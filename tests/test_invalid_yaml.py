@@ -51,13 +51,19 @@ def test_unreadable_yaml_raises(tmp_path: Path) -> None:
     assert isinstance(error.value.__cause__, OSError)
 
 
-@pytest.fixture
-def broken_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+@pytest.fixture(
+    params=[
+        "all:\n  FOO: @invalid\n",
+        "? [item]\n: value\n",
+        "all:\n  ? {item: value}\n  : value\n",
+    ]
+)
+def broken_stack(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request) -> Path:
     """Isolate a stack with a valid include followed by a malformed include."""
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("ENVPATH", str(tmp_path))
     (tmp_path / "good.env").write_text("all:\n  PARTIAL_VALUE: must-not-activate\n")
-    (tmp_path / "bad.env").write_text("all:\n  FOO: @invalid\n")
+    (tmp_path / "bad.env").write_text(request.param)
     (tmp_path / "app.env").write_text("include: [good, bad]\nall:\n  APP: present\n")
     return tmp_path
 
@@ -118,3 +124,17 @@ def test_cli_rejects_invalid_stack(
     assert "Traceback" not in captured.err
     assert output.read_text() == "existing output\n"
     assert launched == []
+
+
+@pytest.mark.parametrize("key", ["[item]", "{item: value}"])
+def test_unhashable_key_reports_location(tmp_path: Path, capsys, key: str) -> None:
+    """Sequence and mapping keys retain their source location in configuration errors."""
+    source = tmp_path / "invalid.env"
+    source.write_text(f"all:\n  ? {key}\n  : value\n")
+    with pytest.raises(InvalidSyntax, match="line 2, column 5") as error:
+        util.validate_yaml(str(source))
+    assert isinstance(error.value.__cause__, yaml.constructor.ConstructorError)
+    assert "unhashable key" in str(error.value)
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert f">> 2:   ? {key}" in captured.err
