@@ -52,6 +52,7 @@ from envstack.env import (
     trace_var,
 )
 from envstack.envshell import EnvshellWrapper
+from envstack.exceptions import InvalidSource, InvalidSyntax
 from envstack.logger import setup_stream_handler
 from envstack.wrapper import run_command
 
@@ -261,6 +262,8 @@ def parse_args():
 
 def envshell(namespace: List[str] = None, quiet: bool = False):
     """Run a shell in the given environment stack."""
+    name = (namespace or [config.DEFAULT_NAMESPACE])[:]
+    shell = EnvshellWrapper(name)
 
     if not quiet:
         shell_name = os.path.basename(config.SHELL).lower()
@@ -275,8 +278,6 @@ def envshell(namespace: List[str] = None, quiet: bool = False):
 
         print(f"\U0001F680 Launching envstack shell... ({exit_hint})")
 
-    name = (namespace or [config.DEFAULT_NAMESPACE])[:]
-    shell = EnvshellWrapper(name)
     return shell.launch()
 
 
@@ -462,6 +463,10 @@ def main():
 
         else:
             return envshell(args.namespace, quiet=args.quiet)
+
+    except (InvalidSource, InvalidSyntax) as error:
+        print(f"Configuration error: {error}", file=sys.stderr)
+        return 1
 
     except KeyboardInterrupt:
         print("Stopping...")

@@ -255,9 +255,8 @@ class CustomLoader(yaml.SafeLoader):
 
     required_keys = {"include", "all", "darwin", "linux", "windows"}
 
-    def construct_mapping(self, node: yaml.Node, deep: bool = False):
-        """Construct a mapping from a YAML node, preserving the order of keys
-        and ensuring"""
+    def construct_mapping(self, node: yaml.Node, deep: bool = False) -> dict:
+        """Construct an ordered mapping, reporting unhashable keys at their source."""
         # keep YAML merge keys (<<) working
         self.flatten_mapping(node)
 
@@ -271,7 +270,15 @@ class CustomLoader(yaml.SafeLoader):
                 key = self.construct_object(key_node, deep=deep)
 
             value = self.construct_object(value_node, deep=deep)
-            mapping[key] = value
+            try:
+                mapping[key] = value
+            except TypeError as error:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping",
+                    node.start_mark,
+                    "found unhashable key",
+                    key_node.start_mark,
+                ) from error
 
         # preserve order of keys and ensure required keys are first in the mapping
         for key, value in list(mapping.items()):

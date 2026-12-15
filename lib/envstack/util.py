@@ -46,6 +46,7 @@ from typing import Iterable
 import yaml
 
 from envstack import config
+from envstack.exceptions import InvalidSource, InvalidSyntax
 from envstack.node import CustomLoader
 
 # default memoization cache timeout in seconds
@@ -458,9 +459,9 @@ def findenv(var_name: str):
     return sorted(list(paths))
 
 
-def print_error(file_path: str, e: Exception):
+def print_error(file_path: str, e: Exception) -> None:
     """
-    Prints the problematic line and a few surrounding lines for context.
+    Prints the problematic line and surrounding context to stderr.
 
     :param file_path: Path to the file.
     :param e: The exception.
@@ -469,43 +470,45 @@ def print_error(file_path: str, e: Exception):
         with open(file_path, "r") as file:
             lines = file.readlines()
             if hasattr(e, "problem_mark") and e.problem_mark:
-                line_num = e.problem_mark.line - 1
+                line_num = e.problem_mark.line
                 # problematic line and a few surrounding lines for context
                 start = max(0, line_num - 1)
                 end = min(len(lines), line_num + 2)
                 for i in range(start, end):
                     prefix = ">> " if i == line_num else "   "
-                    print(f"{prefix}{i + 1}: {lines[i].rstrip()}")
+                    print(f"{prefix}{i + 1}: {lines[i].rstrip()}", file=sys.stderr)
     except Exception as ex:
-        print("read error:", ex)
+        print("read error:", ex, file=sys.stderr)
 
 
-def validate_yaml(file_path: str):
-    """
-    Loads a YAML file and prints helpful error hints if invalid.
+def validate_yaml(file_path: str) -> dict:
+    """Load a YAML mapping, raising on unreadable or invalid configuration.
+
+    Syntax errors include source context on stderr. Empty documents and other
+    non-mapping roots are invalid; an explicit empty mapping is allowed.
 
     :param file_path: Path to the YAML file to validate.
+    :returns: Parsed YAML mapping.
+    :raises InvalidSyntax: YAML parsing failed or the root is not a mapping.
+    :raises InvalidSource: The file could not be read.
     """
     try:
         with open(file_path, "r") as stream:
             data = yaml.load(stream.read(), Loader=CustomLoader)
         if not isinstance(data, dict):
-            raise yaml.YAMLError("invalid data structure")
+            raise yaml.YAMLError("expected a YAML mapping at the document root")
         return data
-    except OSError as e:
-        print(e)
+    except (OSError, UnicodeError) as e:
+        raise InvalidSource(f'Cannot read "{file_path}": {e}') from e
     except yaml.YAMLError as e:
-        if hasattr(e, "problem_mark") and e.problem_mark:
-            mark = e.problem_mark
-            print(f'  File "{file_path}" line {mark.line + 1}, column {mark.column}:')
-        print_error(file_path, e)
-        if hasattr(e, "problem") and e.problem:
-            print(f"SyntaxError: {e.problem}")
-        else:
-            print(f'  File "{file_path}":')
-            print(f"SyntaxError: {e}")
-
-    return {}
+        location = f'File "{file_path}"'
+        mark = getattr(e, "problem_mark", None)
+        if mark is not None:
+            location += f", line {mark.line + 1}, column {mark.column + 1}"
+            print(location + ":", file=sys.stderr)
+            print_error(file_path, e)
+        problem = getattr(e, "problem", None) or str(e)
+        raise InvalidSyntax(f"{location}: {problem}") from e
 
 
 def unquote_strings(file_path: str):
