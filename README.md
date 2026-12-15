@@ -117,6 +117,19 @@ Convert existing `.env` files to envstack by piping them into envstack:
 cat .env | envstack --set -o out.env
 ```
 
+`--set` accepts `KEY=VALUE` and `KEY:VALUE`; only the first delimiter separates
+the name from its value, so URLs, Windows paths, and additional `=` characters
+are preserved. Variable names must match `[A-Za-z_][A-Za-z0-9_]*`. A bare `KEY`
+argument sets an empty value; repeated names use the last assignment.
+
+With no arguments, or with `--set -`, input is read from stdin. Blank lines,
+comment lines beginning with `#`, and lines without an assignment delimiter
+are skipped. An optional `export` prefix and matching outer quotes around a
+value are accepted. Inline `#` characters remain part of the value; stdin is
+not evaluated as shell code. Invalid assignment names produce an error on
+stderr (including the stdin line number) and exit status 2. Piped input with
+no assignments also exits with status 2.
+
 ## Running Commands
 
 To run any command line executable inside of an environment stack, where

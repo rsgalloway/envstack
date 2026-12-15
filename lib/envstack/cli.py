@@ -38,7 +38,7 @@ import os
 import re
 import sys
 import traceback
-from typing import List
+from typing import Dict, Iterable, List
 
 from envstack import __version__, config
 from envstack.env import (
@@ -71,59 +71,51 @@ class StoreOnce(argparse.Action):
         setattr(namespace, self.dest, values)
 
 
-def _parse_env_lines(lines):
-    """Parse lines of environment variables from an iterable.
+_VARIABLE_NAME_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-    :param lines: An iterable of lines, such as a file or stdin.
-    :return: A dictionary of environment variables.
+
+def _parse_env_lines(lines: Iterable[str]) -> Dict[str, str]:
+    """Parse stdin assignments, skipping blank, comment, and non-assignment lines.
+
+    Accept an optional ``export`` prefix and remove matching outer quotes from
+    values. Invalid assignment names raise ArgumentTypeError with a line number.
     """
-    ENV_LINE_RE = re.compile(
-        r"""
-        ^\s*
-        (?:export\s+)?
-        (?P<key>(?:<<|[A-Za-z_][A-Za-z0-9_]*))
-        \s*
-        (?P<op>[:=])
-        \s*
-        (?P<val>.*)
-        \s*$
-        """,
-        re.VERBOSE,
-    )
-
-    def parse_line(line: str):
-        m = ENV_LINE_RE.match(line)
-        if not m:
-            return None
-        key = m.group("key")
-        val = m.group("val")
-        # strip matching quotes only if present
-        if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
-            val = val[1:-1]
-        return key, val
-
     data = {}
-    for raw in lines:
-        k, v = parse_line(raw.strip())
-        data[k] = v
+    for line_number, raw in enumerate(lines, 1):
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        line = re.sub(r"^export\s+", "", line)
+        if "=" not in line and ":" not in line:
+            continue
+        try:
+            assignment = _parse_keyvals([line])
+        except argparse.ArgumentTypeError as error:
+            raise argparse.ArgumentTypeError(f"stdin line {line_number}: {error}") from error
+        for key, value in assignment.items():
+            value = value.strip()
+            if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+                value = value[1:-1]
+            data[key] = value
     return data
 
 
-def _parse_keyvals(items: dict):
-    """Parse a list of key=value pairs.
+def _parse_keyvals(items: Iterable[str]) -> Dict[str, str]:
+    """Parse KEY=VALUE or KEY:VALUE arguments using the first delimiter.
 
-    :param items: A list of strings in the form "key=value" or "key:value".
-    :return: A dictionary mapping keys to values.
+    Bare KEY arguments retain the empty-value shorthand. Values are preserved
+    verbatim, including additional delimiters. Invalid names raise
+    ArgumentTypeError without including the potentially sensitive value.
     """
     out = {}
-    for kv in items:
-        if ":" in kv:
-            k, v = kv.split(":", 1)
-        elif "=" in kv:
-            k, v = kv.split("=", 1)
-        else:
-            k, v = kv, ""
-        out[k] = v
+    for item in items:
+        parts = re.split(r"[:=]", item, maxsplit=1)
+        key = parts[0].strip()
+        if not _VARIABLE_NAME_RE.fullmatch(key):
+            raise argparse.ArgumentTypeError(
+                f"invalid variable name {key!r}; expected [A-Za-z_][A-Za-z0-9_]*"
+            )
+        out[key] = parts[1] if len(parts) == 2 else ""
     return out
 
 
@@ -353,7 +345,7 @@ def main():
             elif force_stdin or using_pipe:
                 data = _parse_env_lines(sys.stdin)
                 if not data:
-                    raise ValueError("no KEY=VALUE pairs found on stdin")
+                    raise argparse.ArgumentTypeError("no KEY=VALUE pairs found on stdin")
             # explicit args path
             else:
                 data = _parse_keyvals(args.set)
@@ -463,6 +455,10 @@ def main():
 
         else:
             return envshell(args.namespace, quiet=args.quiet)
+
+    except argparse.ArgumentTypeError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
 
     except (InvalidSource, InvalidSyntax) as error:
         print(f"Configuration error: {error}", file=sys.stderr)
