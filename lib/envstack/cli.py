@@ -85,7 +85,7 @@ def _parse_env_lines(lines: Iterable[str]) -> Dict[str, str]:
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        line = re.sub(r"^export\s+", "", line)
+        line = re.sub(r"^export\s+(?=[^\s:=])", "", line)
         if "=" not in line and ":" not in line:
             continue
         try:

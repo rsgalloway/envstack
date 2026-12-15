@@ -117,3 +117,22 @@ def test_cli_explicit_url(monkeypatch, capsys, item: str) -> None:
     captured = capsys.readouterr()
     assert captured.out == "URL=https://example.com:8080/?x=1\n"
     assert captured.err == ""
+
+
+@pytest.mark.parametrize("delimiter", ["=", ":"])
+@pytest.mark.parametrize("spacing", ["", " ", "   ", "\t", " \t "])
+@pytest.mark.parametrize("prefix", ["", "export "])
+def test_stdin_variable_named_export(delimiter: str, spacing: str, prefix: str) -> None:
+    """The optional export prefix must not consume an assignment's variable name."""
+    line = f"{prefix}export{spacing}{delimiter}value\n"
+    assert cli._parse_env_lines([line]) == {"export": "value"}
+
+
+def test_cli_piped_variable_named_export(monkeypatch, capsys) -> None:
+    """Whitespace before the delimiter must not turn a valid stdin name into an error."""
+    monkeypatch.setattr(sys, "argv", ["envstack", "--bare", "--set", "-"])
+    monkeypatch.setattr(sys, "stdin", io.StringIO("export   =value\n"))
+    assert cli.main() is None
+    captured = capsys.readouterr()
+    assert captured.out == "export=value\n"
+    assert captured.err == ""
